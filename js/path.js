@@ -1,8 +1,9 @@
 // The path to a professional contract: schoolboy, scholarship at 16, the professional decision at 17,
 // release and trials, offers from other clubs, and simple contract talks.
 import { rand, randInt, pick, chance, normal, shuffle } from './shared/rng.js';
-import { allClubs } from './world.js';
+import { allClubs, leagueClubs } from './world.js';
 import { overall } from './player.js';
+import { seasonLabel } from './senior.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sig = x => 1 / (1 + Math.exp(-x));
@@ -16,6 +17,8 @@ export function money(S, n) {
 
 // A club's youth side strength without the noise of a season's league (for trials and offers).
 export function youthLevel(c, age) { return 30 + (c.str - 40) * 0.4 + (age >= 18 ? 5 : 0); }
+// The level a club judges you against: its youth side while you are young, its first team once you are older.
+function bar(c, age) { return age >= 19 ? Math.max(youthLevel(c, age), c.str - 3) : youthLevel(c, age); }
 const clubById = (S, id) => allClubs(S.country).find(c => c.id === id);
 
 // Bring a save from before Milestone 2 up to date.
@@ -31,7 +34,7 @@ export function migrate(S) {
 
 function scholarWage(c) { return c.level === 0 ? 130 : c.level <= 1 ? 110 : 90; }
 function proWage(c, ovr, age) {
-  const y = youthLevel(c, age);
+  const y = bar(c, age);
   return Math.max(60, Math.round(60 * Math.exp((c.str - 40) / 14) * clamp(1 + (ovr - y) / 25, 0.6, 1.8) / 10) * 10);
 }
 
@@ -39,7 +42,7 @@ function proWage(c, ovr, age) {
 function standing(S, c, kind) {
   const p = S.player;
   const avg = p.season.apps ? p.season.rsum / p.season.apps : 6.3;
-  let s = overall(p) - youthLevel(c, p.age) + (p.opinion - 50) / 6 + (avg - 6.5) * 3 + normal() * 1.5;
+  let s = overall(p) - bar(c, p.age) + (p.opinion - 50) / 6 + (avg - 6.5) * 3 + normal() * 1.5;
   if (kind === 'scholar') s += (p.edu - 50) / 15;
   return s;
 }
@@ -56,11 +59,11 @@ export function buildOffers(S, kind, { renewal = false } = {}) {
   const me = clubById(S, S.clubId);
   const offers = [];
   const own = standing(S, me, kind);
-  const bar = (kind === 'scholar' ? -2 : renewal ? 1.5 : 0) + (me.level === 0 ? 2 : 0);
-  if (own > bar) offers.push(makeOffer(S, me, kind, own));
+  const need = (kind === 'scholar' ? -2 : renewal ? 1.5 : 0) + (me.level === 0 ? 2 : 0);
+  if (own > need) offers.push(makeOffer(S, me, kind, own));
   const ovr = overall(p);
   const pool = shuffle(allClubs(S.country).filter(c => c.id !== me.id && c.level <= me.level))
-    .filter(c => { const y = youthLevel(c, p.age); return y >= ovr - 9 && y <= ovr + 1; });
+    .filter(c => { const y = bar(c, p.age); return y >= ovr - 9 && y <= ovr + 1; });
   for (const c of pool.slice(0, 8)) {
     if (offers.length >= 4) break;
     const st = standing(S, c, kind) - 1;
@@ -93,9 +96,9 @@ export function sign(S, offer) {
 export function contractText(S, c) {
   if (!c) return 'No contract (schoolboy)';
   const name = clubById(S, c.clubId).name;
-  if (c.type === 'scholar') return `Scholarship at ${name}, ${money(S, c.wage)} a week, until summer ${c.end + 1}`;
+  if (c.type === 'scholar') return `Scholarship at ${name}, ${money(S, c.wage)} a week, to the end of the ${seasonLabel(S.country, c.end)} season`;
   if (c.type === 'amateur') return `Amateur terms at ${name}`;
-  return `Professional at ${name}, ${money(S, c.wage)} a week, until summer ${c.end + 1}`;
+  return `Professional at ${name}, ${money(S, c.wage)} a week, to the end of the ${seasonLabel(S.country, c.end)} season`;
 }
 
 export function offerText(S, o) {
@@ -107,7 +110,7 @@ export function offerText(S, o) {
 // ---------- The professional decision (February of the last scholarship year) ----------
 
 export function proDecisionDue(S) {
-  return S.status === 'scholar' && S.contract && S.contract.end === S.year && !S.proDecided && S.week >= 26;
+  return S.status === 'scholar' && S.contract && S.contract.end === S.year && !S.proDecided && S.week >= Math.floor(S.weeks.length * 0.6);
 }
 
 export function startProDecision(S) {
@@ -158,9 +161,9 @@ export function startTrials(S, kind) {
   const p = S.player;
   const ovr = overall(p);
   const age = p.age + 1;
-  let cands = allClubs(S.country).filter(c => c.id !== S.clubId).map(c => ({ c, y: youthLevel(c, age) }))
+  let cands = leagueClubs(S.country).filter(c => c.id !== S.clubId).map(c => ({ c, y: bar(c, age) }))
     .filter(x => x.y >= ovr - 12 && x.y <= ovr + 4);
-  if (cands.length < 5) cands = allClubs(S.country).filter(c => c.id !== S.clubId).map(c => ({ c, y: youthLevel(c, age) })).sort((a, b) => Math.abs(a.y - ovr) - Math.abs(b.y - ovr)).slice(0, 12);
+  if (cands.length < 5) cands = leagueClubs(S.country).filter(c => c.id !== S.clubId).map(c => ({ c, y: bar(c, age) })).sort((a, b) => Math.abs(a.y - ovr) - Math.abs(b.y - ovr)).slice(0, 12);
   const invites = shuffle(cands).slice(0, 5).sort((a, b) => b.y - a.y).map(x => x.c.id);
   S.trials = { kind, invites, done: [], left: 3, offer: null };
   S.phase = 'trials';
@@ -172,16 +175,16 @@ export function trialMatch(S, clubId) {
   const p = S.player;
   const c = clubById(S, clubId);
   const age = p.age + 1;
-  const opp = pick(allClubs(S.country).filter(x => x.id !== clubId && x.id !== S.clubId && Math.abs(x.level - c.level) <= 1));
+  const opp = pick(leagueClubs(S.country).filter(x => x.id !== clubId && x.id !== S.clubId && Math.abs(x.level - c.level) <= 1));
   S.trials.left--;
   S.trials.done.push(clubId);
-  return { trial: true, trialClub: clubId, oppId: opp.id, home: true, role: 'start', usBase: youthLevel(c, age), themStr: youthLevel(opp, age) + normal() * 1.5, note: `A trial match for ${c.name} against ${opp.name}'s youth side.` };
+  return { trial: true, kind: 'trial', trialClub: clubId, oppId: opp.id, home: true, role: 'start', usBase: bar(c, age), themStr: bar(opp, age) + normal() * 1.5, note: age >= 19 ? `A trial in a friendly for ${c.name} against ${opp.name}.` : `A trial match for ${c.name} against ${opp.name}'s youth side.` };
 }
 
 export function trialVerdict(S, clubId, rating) {
   const p = S.player;
   const c = clubById(S, clubId);
-  const y = youthLevel(c, p.age + 1);
+  const y = bar(c, p.age + 1);
   const pr = sig((overall(p) - y + ((rating ?? 6) - 6.5) * 3.5) / 2.5);
   if (chance(pr)) {
     const st = overall(p) - y + ((rating ?? 6) - 6.5) * 2;
@@ -195,7 +198,7 @@ export function trialVerdict(S, clubId, rating) {
 export function fallback(S) {
   const p = S.player;
   const levels = S.country.levels;
-  const bottom = levels[levels.length - 1].clubs.filter(c => c.id !== S.clubId);
+  const bottom = levels[levels.length - 1].clubs.filter(c => c.id !== S.clubId && !levels[levels.length - 1].closed);
   const c = pick(bottom.length ? bottom : levels[levels.length - 1].clubs);
   if (S.trials.kind === 'scholar') {
     S.nextContract = { clubId: c.id, type: 'amateur', wage: 0, years: 1, start: S.year + 1, end: S.year + 1 };

@@ -116,7 +116,8 @@ export function choose(m, player, idx) {
   let skill = s / t - Math.max(0, 85 - player.cond) / 8 + (player.mor - 60) / 25;
   // Scoring is hard: your own shots carry an extra handicap so a good young striker scores about one in two starts.
   const shot = C.ok.goal === 'you';
-  const p = clamp(1 / (1 + Math.exp(-(skill - m.themStr + C.base + mod - (shot ? 16 : 0)) / 6)), 0.05, shot ? Math.max(0.6, C.ok.shot) : 0.92);
+  // You face the other side's best players in your moments, so the bar sits a little above their overall level.
+  const p = clamp(1 / (1 + Math.exp(-(skill - (m.themStr + 5) + C.base + mod - (shot ? 16 : 0)) / 6)), 0.05, shot ? Math.max(0.6, C.ok.shot) : 0.92);
   const roll = rand();
   const lines = [];
   m.stats.moments++;

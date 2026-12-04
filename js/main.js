@@ -3,7 +3,8 @@ import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
 import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames, applyNames, buildCountry } from './world.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
-import { newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club } from './career.js';
+import { newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club, upgradeSave, seniorClub, groupOf, seniorTable, loanWindowOpen, askLoan, takeLoan, summerLoan, seasonLabel, clubById } from './career.js';
+import { clubSchedule, groupName } from './senior.js';
 import { runToNext, choose, scoreLine } from './match.js';
 import { migrate, summer, askForMore, sign, declineAll, trialMatch, fallback, offerText, contractText, money } from './path.js';
 
@@ -31,7 +32,7 @@ function loadFrom(text) {
   if (!data || data.v !== 1 || !data.player) throw new Error('Not a From the Academy save.');
   S = data;
   seedRng(S.rng || 1);
-  if (S.namesText) applyNames(S.country, parseNames(S.namesText));
+  upgradeSave(S);
   migrate(S);
   page = 'week'; weekReport = null;
 }
@@ -43,7 +44,7 @@ function slotLabel(n) {
 
 // ---------- Navigation ----------
 
-const PAGES = [['week', 'This week'], ['player', 'Player'], ['club', 'Club'], ['news', 'News'], ['menu', 'Menu']];
+const PAGES = [['week', 'This week'], ['player', 'Player'], ['club', 'Club'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
 function showNav(show) {
   nav.hidden = !show;
   if (!show) { nav.innerHTML = ''; return; }
@@ -57,8 +58,9 @@ function render() {
   if (!S.clubChosen) { showNav(false); clubPickScreen(); return focusHeading(); }
   if (S.phase === 'decision') { showNav(false); decisionScreen(); return focusHeading(); }
   if (S.phase === 'trials') { showNav(false); trialsScreen(); return focusHeading(); }
+  if (S.phase === 'loan' || S.loanOffers) { showNav(false); loanScreen(); return focusHeading(); }
   showNav(true);
-  ({ week: weekScreen, player: playerScreen, club: clubScreen, news: newsScreen, menu: menuScreen })[page]();
+  ({ week: weekScreen, player: playerScreen, club: clubScreen, tables: tablesScreen, news: newsScreen, menu: menuScreen })[page]();
   focusHeading();
 }
 
@@ -98,6 +100,10 @@ function howScreen() {
   <h3>Scholarship and your first contract</h3>
   <p>At the end of your first season the academy decides whether to offer you a two-year scholarship. In February of your second scholarship year comes decision day: a professional contract, or release in the summer. Other clubs that have been watching can make offers too. You can ask for a better professional offer once; the club may improve it or hold firm.</p>
   <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
+  <h3>The first team</h3>
+  <p>Your club's first team plays in the real league system of your country, on its real calendar, against every other club, with promotion and relegation (and play-offs where the level has them). When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every league.</p>
+  <h3>Loans</h3>
+  <p>In the mid-season window you can ask to go out on loan to finish the season with another club. A manager who sees you as a regular will say no. In the summer the club may suggest a season-long loan. Playing well on loan raises your own manager's opinion of you when you return.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -210,23 +216,38 @@ const word = {
   edu: v => v >= 75 ? 'excellent' : v >= 55 ? 'on track' : v >= 35 ? 'slipping' : 'poor',
 };
 
-function fixtureText(f) {
-  const home = f.h === S.clubId;
+function fixtureText(f, us = S.clubId) {
+  const home = f.h === us;
   const opp = clubName(S, home ? f.a : f.h);
   return `${opp} (${home ? 'home' : 'away'})`;
+}
+function nextSenior() {
+  const sc = seniorClub(S);
+  if (!sc) return null;
+  const n = clubSchedule(S, sc).find(x => x.week >= S.week && x.g.hs === null);
+  return n ? `${clubName(S, sc)} next play ${fixtureText(n.g, sc)}, ${dateText(S.weeks[n.week].date)}.` : null;
+}
+function nextYouth() {
+  if (!S.league) return null;
+  for (let i = S.week; i < S.weeks.length; i++) { const f = myFixture(S, i); if (f && f.hs === null) return `Youth side next: ${fixtureText(f)}, ${dateText(S.weeks[i].date)}.`; }
+  return null;
+}
+function statusLine() {
+  if (S.loan) return `On loan at ${clubName(S, S.loan.clubId)}. Manager ${S.loan.mgr} ${word.opinion(S.loan.opinion)}.`;
+  if (S.ft) return `In the first-team squad at ${clubName(S, S.clubId)}. Manager ${S.mgr.name} ${word.opinion(S.mgr.opinion)}.`;
+  return `Youth coach ${S.coach} ${word.opinion(S.player.opinion)}.`;
 }
 
 function weekScreen() {
   if (S.seasonOver) return reviewScreen();
   const p = S.player;
   const w = S.weeks[S.week];
-  const fix = myFixture(S);
-  const next = (() => { for (let i = S.week; i < S.weeks.length; i++) { const f = myFixture(S, i); if (f) return { f, i }; } return null; })();
   let html = '';
   if (weekReport) html += weekReport;
   if (S.pending) {
     const P = S.pending;
-    html += `<h2>Match day: ${esc(fixtureText(P.fix))}</h2><p>${esc(P.note)}</p><div class="actions"><button id="ko">${P.role === 'out' ? 'Follow the match' : 'Kick off'}</button></div>`;
+    const label = P.kind === 'senior' ? `${clubName(S, P.clubId)} first team` : `${clubName(S, P.clubId)} youth side`;
+    html += `<h2>Match day, ${esc(label)}: ${esc(fixtureText(P.fix, P.clubId))}</h2><p>${esc(P.note)}</p><div class="actions"><button id="ko">Kick off</button></div>`;
     main.innerHTML = html;
     on('ko', () => { weekReport = null; kickOff(S); startMatch(); });
     return;
@@ -235,15 +256,17 @@ function weekScreen() {
   const gk = p.pos === 'GK';
   const focus = !gk && S.plan.focus === 'goalkeeping' ? 'position' : S.plan.focus;
   html += `<h2>Week of ${dateText(w.date)}</h2>
-  <p>${fix ? `Match this week: ${esc(fixtureText(fix))}.` : next ? `No match this week. Next: ${esc(fixtureText(next.f))}, ${dateText(S.weeks[next.i].date)}.` : 'No more matches this season.'}</p>
-  <p>You are ${word.cond(p.cond)} and ${word.mor(p.mor)}. Coach ${esc(S.coach)} ${word.opinion(p.opinion)}.${p.inj > 0 ? ` Injured: ${esc(p.injName)}, about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'} out.` : ''}</p>
+  <p>${[nextSenior(), nextYouth()].filter(Boolean).map(esc).join(' ') || 'No more matches this season.'}</p>
+  <p>You are ${word.cond(p.cond)} and ${word.mor(p.mor)}. ${esc(statusLine())}${p.inj > 0 ? ` Injured: ${esc(p.injName)}, about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'} out.` : ''}</p>
+  ${canAskLoan() ? '<div class="actions"><button type="button" id="askloan">Ask to go out on loan</button></div>' : ''}
   <form id="plan">
   ${p.inj > 0 ? '<p>Training is replaced by rehab while you are injured.</p>' : `<label for="focus">Training focus</label><select id="focus">${opt(FOCUS, focus, (k, v) => !v.gkOnly || gk)}</select>
   <label for="intensity">Training intensity</label><select id="intensity">${opt(INTENSITY, S.plan.intensity)}</select>`}
   <label for="free">Free time</label><select id="free">${opt(FREE_TIME, S.plan.free)}</select>
-  <div class="actions"><button type="submit">${fix ? 'Train, then match day' : 'Play the week'}</button></div>
+  <div class="actions"><button type="submit">Play the week</button></div>
   </form>`;
   main.innerHTML = html;
+  on('askloan', () => { const r = askLoan(S); autosave(); weekReport = `<h2>Loan</h2><p>${esc(r.text)}</p>`; render(); });
   document.getElementById('plan').addEventListener('submit', e => {
     e.preventDefault(); unlock();
     const get = id => { const el = document.getElementById(id); return el ? el.value : S.plan[id]; };
@@ -313,19 +336,22 @@ function matchReport() {
 
 // ---------- Season review ----------
 
+function statsList(x) {
+  return `<dt>Appearances</dt><dd>${x.apps} (${x.starts} starts)</dd>
+  <dt>Goals</dt><dd>${x.g} (expected ${x.xg})</dd>
+  <dt>Assists</dt><dd>${x.ast} (expected ${x.xa})</dd>
+  ${x.cs ? `<dt>Clean sheets</dt><dd>${x.cs}</dd>` : ''}
+  <dt>Average rating</dt><dd>${x.avg ?? 'none'}</dd>`;
+}
 function reviewScreen() {
   const r = seasonReview(S);
-  main.innerHTML = `<h2>End of season ${r.year} to ${r.year + 1}</h2>
-  <p>${esc(r.club)} finished ${ordinal(r.pos)} in the ${esc(r.league)}.</p>
-  <dl class="facts">
-  <dt>Appearances</dt><dd>${r.apps} (${r.starts} starts)</dd>
-  <dt>Goals</dt><dd>${r.g} (expected ${r.xg})</dd>
-  <dt>Assists</dt><dd>${r.ast} (expected ${r.xa})</dd>
-  ${r.cs ? `<dt>Clean sheets</dt><dd>${r.cs}</dd>` : ''}
-  <dt>Average rating</dt><dd>${r.avg ?? 'none'}</dd>
-  <dt>Overall rating</dt><dd>${r.ovrFrom} to ${r.ovrTo}</dd>
-  </dl>
-  <p>${esc(verdict(r))}</p>
+  const sr = r.senior;
+  main.innerHTML = `<h2>End of season ${r.label}</h2>
+  ${sr.apps || seniorClub(S) ? `<h3>First team${sr.loan ? ' (on loan)' : ''}</h3>
+  <p>${esc(sr.club)} finished ${ordinal(sr.pos)} in the ${esc(sr.league)}.</p>
+  <dl class="facts">${statsList(sr)}</dl>` : ''}
+  ${r.youth && r.youth.apps ? `<h3>Youth side</h3><p>${esc(r.club)} finished ${ordinal(r.youth.pos)} in the ${esc(r.youth.league)}.</p><dl class="facts">${statsList(r.youth)}</dl>` : ''}
+  <p>Overall rating: ${r.ovrFrom} to ${r.ovrTo}. ${esc(verdict(r))}</p>
   <div class="actions"><button id="next">Continue to the summer</button></div>`;
   on('next', () => {
     const t = summer(S);
@@ -335,17 +361,48 @@ function reviewScreen() {
 }
 
 let summerNote = '';
-// Into the next season, once the summer's business is done.
+// Into the next season, once the summer's business is done (contracts, then a possible loan).
 function startNext() {
+  if (!S.summerLoanDone) {
+    S.summerLoanDone = true;
+    if (summerLoan(S)) { autosave(); render(); return; }
+  }
   const from = club(S).name;
-  nextSeason(S);
+  const news = nextSeason(S);
+  S.summerLoanDone = false;
   const to = club(S).name;
-  weekReport = `<h2>A new season</h2><p>You are ${S.player.age}. ${esc(contractText(S, S.contract))}.${from !== to ? ` A fresh start at ${esc(to)}.` : ''}</p>`;
+  weekReport = `<h2>A new season</h2>${news.length ? `<ul>${news.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}<p>You are ${S.player.age}. ${esc(contractText(S, S.contract))}.${from !== to ? ` A fresh start at ${esc(to)}.` : ''}${S.loan ? ` This season you are on loan at ${esc(clubName(S, S.loan.clubId))}.` : ''}${S.ft && !S.loan ? ' You are in the first-team squad.' : ''}</p>`;
   summerNote = '';
   autosave();
   render();
 }
 function afterBusiness() { if (S.seasonOver && !S.phase) startNext(); else { autosave(); render(); } }
+
+// ---------- Loans ----------
+
+function canAskLoan() {
+  return !S.loan && !S.windowAsked && loanWindowOpen(S) && (S.status === 'pro' || (S.status === 'scholar' && S.player.age >= 17));
+}
+
+function loanScreen() {
+  const summerTime = S.phase === 'loan';
+  const offers = S.loanOffers || [];
+  const lvl = id => { const G = groupOf(S, id); return G ? groupName(S, G) : ''; };
+  main.innerHTML = `<h2>${summerTime ? 'A loan for next season' : 'Loan offers'}</h2>
+  <p>${summerTime ? `Manager ${esc(S.mgr.name)} thinks a season of regular first-team football elsewhere would do you good.` : 'Pick a club to finish the season with, or stay where you are.'}</p>
+  <ul class="plain">${offers.map(id => `<li><button data-loan="${id}">${esc(clubName(S, id))} (${esc(lvl(id))})</button></li>`).join('')}</ul>
+  <div class="actions"><button id="stay">Stay and fight for a place</button></div>`;
+  main.querySelectorAll('[data-loan]').forEach(b => b.addEventListener('click', () => {
+    takeLoan(S, b.dataset.loan, { now: !summerTime });
+    S.phase = null;
+    say(`Loan agreed with ${clubName(S, b.dataset.loan)}.`);
+    if (summerTime) startNext(); else { weekReport = null; autosave(); render(); }
+  }));
+  on('stay', () => {
+    S.loanOffers = null; S.phase = null;
+    if (summerTime) startNext(); else { autosave(); render(); }
+  });
+}
 
 // ---------- Offers ----------
 
@@ -446,30 +503,65 @@ function playerScreen() {
   <dt>Overall</dt><dd>${o}, ${skillWord(o)} (${o - p.startOvr >= 0 ? '+' : ''}${o - p.startOvr} since you joined)</dd>
   <dt>Fitness</dt><dd>${word.cond(p.cond)}</dd>
   <dt>Mood</dt><dd>${word.mor(p.mor)}</dd>
-  <dt>Coach</dt><dd>${esc(S.coach)} ${word.opinion(p.opinion)}</dd>
+  <dt>Squad</dt><dd>${esc(statusLine())}</dd>
   <dt>Education</dt><dd>${word.edu(p.edu)}</dd>
   </dl>
   <h3>Skills</h3>
   <p>Key skills for your position are marked.</p>
   ${groups.map(([g, ks]) => `<table><caption>${g}</caption><thead><tr><th scope="col">Skill</th><th scope="col">Rating</th></tr></thead><tbody>${ks.map(k => `<tr><th scope="row">${ATTRS[k]}${key.has(k) ? ' (key)' : ''}</th><td>${Math.floor(p.a[k])}, ${skillWord(p.a[k])}</td></tr>`).join('')}</tbody></table>`).join('')}
   <h3>This season</h3>
-  <p>${s.apps} appearances (${s.starts} starts), ${s.g} goals, ${s.ast} assists, expected goals ${s.xg.toFixed(1)}, expected assists ${s.xa.toFixed(1)}${s.apps ? `, average rating ${(s.rsum / s.apps).toFixed(2)}` : ''}.</p>
-  ${p.career.length ? `<h3>Career</h3><table><thead><tr><th scope="col">Season</th><th scope="col">Club</th><th scope="col">Apps</th><th scope="col">Goals</th><th scope="col">Assists</th><th scope="col">Rating</th></tr></thead><tbody>${p.career.map(c => `<tr><th scope="row">${c.year}-${String(c.year + 1).slice(2)}</th><td>${esc(c.club)}</td><td>${c.apps}</td><td>${c.g}</td><td>${c.ast}</td><td>${c.avg ?? '-'}</td></tr>`).join('')}</tbody></table>` : ''}`;
+  ${p.seasonSr.apps || seniorClub(S) ? `<p>First team: ${seasonLine(p.seasonSr)}</p>` : ''}
+  ${S.league ? `<p>Youth side: ${seasonLine(s)}</p>` : ''}
+  ${p.career.length ? `<h3>Career</h3><table><thead><tr><th scope="col">Season</th><th scope="col">First team</th><th scope="col">Apps</th><th scope="col">Goals</th><th scope="col">Assists</th><th scope="col">Rating</th><th scope="col">Youth apps</th><th scope="col">Youth goals</th></tr></thead><tbody>${p.career.map(c => `<tr><th scope="row">${esc(c.label || `${c.year}-${String(c.year + 1).slice(2)}`)}</th><td>${esc(c.srClub || c.club)}</td><td>${c.srApps || 0}</td><td>${c.srG || 0}</td><td>${c.srAst || 0}</td><td>${c.srAvg ?? '-'}</td><td>${c.apps}</td><td>${c.g}</td></tr>`).join('')}</tbody></table>` : ''}`;
+}
+function seasonLine(s) {
+  return `${s.apps} appearances (${s.starts} starts), ${s.g} goals, ${s.ast} assists, expected goals ${s.xg.toFixed(1)}, expected assists ${s.xa.toFixed(1)}${s.apps ? `, average rating ${(s.rsum / s.apps).toFixed(2)}` : ''}.`;
 }
 
 // ---------- Club ----------
 
+const TH = '<thead><tr><th scope="col">Pos</th><th scope="col">Club</th><th scope="col">P</th><th scope="col">W</th><th scope="col">D</th><th scope="col">L</th><th scope="col">GD</th><th scope="col">Pts</th></tr></thead>';
+function tableHtml(caption, rows, mine) {
+  return `<table><caption>${esc(caption)}</caption>${TH}<tbody>${rows.map((t, i) => `<tr${t.id === mine ? ' class="mine"' : ''}><td>${i + 1}</td><th scope="row">${esc(clubName(S, t.id))}</th><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gd}</td><td>${t.pts}</td></tr>`).join('')}</tbody></table>`;
+}
+function groupCaption(G) { return groupName(S, G); }
+
 function clubScreen() {
-  const rows = table(S);
-  const games = [];
-  S.weeks.forEach((w, i) => { const f = myFixture(S, i); if (f) games.push({ f, d: w.date }); });
-  const r = S.rival;
-  main.innerHTML = `<h2>${esc(club(S).name)} ${S.league.name.startsWith("Under-21") ? "Under-21s" : "Under-18s"}</h2>
-  <p>Your rival for the ${POSITIONS[S.player.pos].name.toLowerCase()} spot: ${esc(r.first)} ${esc(r.last)}, ${r.age}, ${skillWord(r.r)}.</p>
-  <table><caption>${esc(S.league.name)}</caption><thead><tr><th scope="col">Pos</th><th scope="col">Club</th><th scope="col">P</th><th scope="col">W</th><th scope="col">D</th><th scope="col">L</th><th scope="col">GD</th><th scope="col">Pts</th></tr></thead>
-  <tbody>${rows.map((t, i) => `<tr${t.id === S.clubId ? ' class="mine"' : ''}><td>${i + 1}</td><th scope="row">${esc(clubName(S, t.id))}</th><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gd}</td><td>${t.pts}</td></tr>`).join('')}</tbody></table>
-  <h3>Fixtures and results</h3>
-  <ul class="plain">${games.map(({ f, d }) => { const home = f.h === S.clubId; const res = f.hs === null ? '' : `: ${home ? f.hs : f.as}-${home ? f.as : f.hs}`; return `<li>${dateText(d)}, ${esc(fixtureText(f))}${res}</li>`; }).join('')}</ul>`;
+  const sc = seniorClub(S) || S.clubId;
+  const G = groupOf(S, sc);
+  const sched = clubSchedule(S, sc);
+  const R = S.loan ? S.loan.srival : S.srival;
+  let html = `<h2>${esc(clubName(S, sc))}${S.loan ? ' (on loan)' : ''}</h2>
+  <p>${esc(statusLine())}</p>
+  ${R && seniorClub(S) ? `<p>First-team rival for your position: ${esc(R.first)} ${esc(R.last)}, ${R.age}, ${skillWord(R.r)}.</p>` : ''}
+  ${G ? tableHtml(groupCaption(G), seniorTable(S, G), sc) : '<p>This club is outside the league system.</p>'}
+  <h3>First-team fixtures and results</h3>
+  <ul class="plain">${sched.map(({ g, week }) => { const home = g.h === sc; const res = g.hs === null ? '' : `: ${home ? g.hs : g.as}-${home ? g.as : g.hs}`; return `<li>${dateText(S.weeks[week].date)}, ${esc(fixtureText(g, sc))}${res}</li>`; }).join('')}</ul>`;
+  if (S.league) {
+    const games = [];
+    S.weeks.forEach((w, i) => { const f = myFixture(S, i); if (f) games.push({ f, d: w.date }); });
+    const r = S.rival;
+    html += `<h3>${esc(clubName(S, S.clubId))} ${S.league.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}</h3>
+    ${r && !S.ft ? `<p>Your rival in the youth side: ${esc(r.first)} ${esc(r.last)}, ${r.age}, ${skillWord(r.r)}.</p>` : ''}
+    ${tableHtml(S.league.name, table(S), S.clubId)}
+    <h4>Youth fixtures and results</h4>
+    <ul class="plain">${games.map(({ f, d }) => { const home = f.h === S.clubId; const res = f.hs === null ? '' : `: ${home ? f.hs : f.as}-${home ? f.as : f.hs}`; return `<li>${dateText(d)}, ${esc(fixtureText(f))}${res}</li>`; }).join('')}</ul>`;
+  }
+  main.innerHTML = html;
+}
+
+// ---------- Tables ----------
+
+let tableSel = null;
+function tablesScreen() {
+  const groups = S.sen.groups;
+  const mine = groupOf(S, seniorClub(S) || S.clubId);
+  if (tableSel === null || !groups[tableSel]) tableSel = Math.max(0, groups.indexOf(mine));
+  const G = groups[tableSel];
+  main.innerHTML = `<h2>League tables, ${esc(seasonLabel(S.country, S.year))}</h2>
+  <label for="tsel">League</label><select id="tsel">${groups.map((g, i) => `<option value="${i}" ${i === tableSel ? 'selected' : ''}>${esc(groupCaption(g))}</option>`).join('')}</select>
+  ${tableHtml(groupCaption(G), seniorTable(S, G), seniorClub(S) || S.clubId)}`;
+  document.getElementById('tsel').addEventListener('change', e => { tableSel = +e.target.value; tablesScreen(); document.getElementById('tsel').focus(); });
 }
 
 // ---------- News ----------

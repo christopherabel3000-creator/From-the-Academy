@@ -4,7 +4,7 @@ A screen-reader-first, single-player football (soccer) career game. You are one 
 
 See [DESIGN.md](DESIGN.md) for the full design.
 
-## Status: Milestone 2 (scholarship, release and trials, first professional contract)
+## Status: Milestone 3 (first team, the full league world, the manager, loans)
 
 - Create your player: name, nationality (any of 211 nations), academy country (every country in the Ninety Minutes world), position, preferred foot, starting background (top academy, small local club, late developer) and your academy club (top-level clubs for a top academy, the bottom two levels for a small local club, any club for a late developer).
 - Your academy club comes from that country's real league structure, with fictional clubs in real towns. A twelve-team under-18 league around your club's level, played home and away from August to May.
@@ -17,7 +17,13 @@ See [DESIGN.md](DESIGN.md) for the full design.
 - Decision day in February of your second scholarship year: a first professional contract, or release in the summer. Other clubs can offer too. Ask for more once on a professional offer: the club improves it or holds firm.
 - Release and trials: five clubs invite you, three trial matches played as key moments, an offer or not after each. No offers: amateur terms (at 16) or a one-year deal (later) at a club at the bottom, with another look next summer.
 - Contracts with weekly wages in the country's currency, savings, contract renewals when a professional contract runs out, and moves between clubs at the start of a season.
-- Under-21 league from age 18 (the first team arrives in Milestone 3).
+- Under-21 league from age 18 to 21.
+- The full league world of your country: every level and its real groups, conferences and divisions, played on the country's real calendar (August to May, or calendar-year leagues such as Brazil's), with tables, promotion and relegation, a play-off place where the level has play-offs, closed leagues (no promotion or relegation) where they are closed, and regional feeder leagues below the last level. The Tables page shows them all.
+- In closed leagues with divisions (the North American top league), every club plays every other once and its own division once more.
+- The first team: the manager calls you up when you are close to the first team's level (sooner the older you are), picks you to start, puts you on the bench or leaves you out against your first-team rival, and you drop down to the youth side when you are not in the matchday squad. Midweek rounds when a league has more rounds than weekends. A first-team debut.
+- The manager's opinion: training, video study and first-team performances.
+- Loans: ask in the mid-season window (refused if you are a regular), a summer season-long loan suggested by the club, three offers from clubs where you would play, and the loan's effect on your manager when you return.
+- Real names now follow groups and divisions (in closed leagues, real clubs go to their own towns) and the feeder clubs.
 - Real names: load the Ninety Minutes real names list (`names/real-names.txt`) from the Menu or when starting a career.
 - Autosave, three save slots, and save copy and paste.
 
