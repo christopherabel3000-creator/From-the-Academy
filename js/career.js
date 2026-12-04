@@ -196,6 +196,8 @@ export function playWeek(S, plan) {
   bind(S);
   const p = S.player;
   p.age = age(S);
+  // School is over at 18.
+  if (plan.free === 'school' && p.age >= 18) plan = { ...plan, free: 'rest' };
   S.plan = { ...plan };
   const rep = [];
   const lvl = levelOf(S, S.clubId);
@@ -220,10 +222,10 @@ export function playWeek(S, plan) {
   }
   if (plan.free === 'rest') p.cond = clamp(p.cond + 10, 0, 100);
   if (plan.free === 'friends') p.mor = clamp(p.mor + 5, 0, 100);
-  if (plan.free === 'school') { p.edu = clamp(p.edu + 3, 0, 100); p.opinion = clamp(p.opinion + 0.3, 0, 100); } else p.edu = clamp(p.edu - 0.6, 0, 100);
+  if (p.age < 18) { if (plan.free === 'school') { p.edu = clamp(p.edu + 3, 0, 100); p.opinion = clamp(p.opinion + 0.3, 0, 100); } else p.edu = clamp(p.edu - 0.6, 0, 100); }
   if (plan.free === 'video') { p.opinion = clamp(p.opinion + 0.8, 0, 100); if (S.ft) S.mgr.opinion = clamp(S.mgr.opinion + 0.4, 0, 100); }
   p.mor = clamp(p.mor + (62 - p.mor) * 0.08, 0, 100);
-  if (p.age <= 18 && p.edu < 30 && chance(0.15)) { p.opinion = clamp(p.opinion - 2, 0, 100); rep.push('The academy staff have spoken to you about your schoolwork.'); }
+  if (p.age < 18 && p.edu < 30 && chance(0.15)) { p.opinion = clamp(p.opinion - 2, 0, 100); rep.push('The academy staff have spoken to you about your schoolwork.'); }
   if (p.age <= 16 && chance(0.02)) { growthSpurt(p); rep.push('A growth spurt: you are taller, stronger and quicker this week.'); addLog(S, 'A growth spurt.'); }
   else if (!S.ft && chance(0.025)) { S.mgr.opinion = clamp(S.mgr.opinion + 5, 0, 100); rep.push(`Manager ${S.mgr.name} watched training this week and asked your name.`); addLog(S, 'The first-team manager noticed you in training.'); }
   else if (chance(0.02)) { p.mor = clamp(p.mor - 6, 0, 100); rep.push('A rough week at home has knocked your mood.'); }

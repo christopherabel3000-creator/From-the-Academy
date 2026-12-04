@@ -111,7 +111,7 @@ function toggleSound() { setSound(!soundOn()); setKey(SOUND_KEY, soundOn() ? 'on
 function howScreen() {
   main.innerHTML = `<h2>How to play</h2>
   <h3>Your week</h3>
-  <p>Each week you choose a training focus, how hard to train, and what to do with your free time. Hard training and extra sessions make you grow faster but tire you and raise the risk of injury. Rest brings your fitness back. Schoolwork keeps your education on track, time with friends lifts your mood, and video study sharpens your reading of the game.</p>
+  <p>Each week you choose a training focus, how hard to train, and what to do with your free time. Hard training and extra sessions make you grow faster but tire you and raise the risk of injury. Rest brings your fitness back. Schoolwork (until you turn 18) keeps your education on track, time with friends lifts your mood, and video study sharpens your reading of the game.</p>
   <h3>Your potential</h3>
   <p>There is no hidden ceiling. How good you become depends on your choices: training, rest, playing time, mood and how you handle setbacks, with a little luck.</p>
   <h3>Getting picked</h3>
@@ -300,7 +300,7 @@ function weekScreen() {
   <form id="plan">
   ${p.inj > 0 ? '<p>Training is replaced by rehab while you are injured.</p>' : `<label for="focus">Training focus</label><select id="focus">${opt(FOCUS, focus, (k, v) => !v.gkOnly || gk)}</select>
   <label for="intensity">Training intensity</label><select id="intensity">${opt(INTENSITY, S.plan.intensity)}</select>`}
-  <label for="free">Free time</label><select id="free">${opt(FREE_TIME, S.plan.free)}</select>
+  <label for="free">Free time</label><select id="free">${opt(FREE_TIME, p.age >= 18 && S.plan.free === 'school' ? 'rest' : S.plan.free, k => k !== 'school' || p.age < 18)}</select>
   <div class="actions"><button type="submit">Play the week</button></div>
   </form>`;
   main.innerHTML = html;
@@ -660,7 +660,7 @@ function playerScreen() {
   <dt>Fitness</dt><dd>${word.cond(p.cond)}</dd>
   <dt>Mood</dt><dd>${word.mor(p.mor)}</dd>
   <dt>Squad</dt><dd>${esc(statusLine())}</dd>
-  <dt>Education</dt><dd>${word.edu(p.edu)}</dd>
+  ${p.age < 18 ? `<dt>Education</dt><dd>${word.edu(p.edu)}</dd>` : ''}
   </dl>
   <h3>Skills</h3>
   <p>Key skills for your position are marked.</p>
