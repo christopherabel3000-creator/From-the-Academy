@@ -6,7 +6,7 @@ See [DESIGN.md](DESIGN.md) for the full design.
 
 ## Status: Milestone 1 (player creation and the academy season)
 
-- Create your player: name, nationality (any of 211 nations), academy country (every country in the Ninety Minutes world), position, preferred foot and starting background (top academy, small local club, late developer).
+- Create your player: name, nationality (any of 211 nations), academy country (every country in the Ninety Minutes world), position, preferred foot, starting background (top academy, small local club, late developer) and your academy club (top-level clubs for a top academy, the bottom two levels for a small local club, any club for a late developer).
 - Your academy club comes from that country's real league structure, with fictional clubs in real towns. A twelve-team under-18 league around your club's level, played home and away from August to May.
 - Every week: a training focus, training intensity and what to do with your free time (rest, extra session, schoolwork, friends, video study). Fitness, mood, the coach's opinion, education, injuries and a little luck (growth spurts, being noticed).
 - Growth with no hidden ceiling: training, intensity, rest, playing time, mood, coaching and a small natural aptitude.

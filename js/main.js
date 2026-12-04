@@ -1,9 +1,9 @@
 // From the Academy: screens and flow.
 import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
-import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames, applyNames } from './world.js';
+import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames, applyNames, buildCountry } from './world.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
-import { newCareer, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club } from './career.js';
+import { newCareer, clubChoices, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club } from './career.js';
 import { runToNext, choose, scoreLine } from './match.js';
 
 const main = document.getElementById('main');
@@ -116,10 +116,28 @@ function createScreen() {
   ${Object.entries(BACKGROUNDS).map(([k, b], i) => `<label class="radio"><input type="radio" name="bg" value="${k}" ${i === 0 ? 'checked' : ''}>${b.name}<span class="hint">${b.blurb}</span></label>`).join('')}
   </fieldset>
   ${names ? `<label class="radio"><input type="checkbox" id="usenames" checked>Use the real names list you loaded</label>` : ''}
+  <label for="club">Academy club</label><select id="club"></select>
   <div class="actions"><button type="submit">Start my career</button><button type="button" id="back">Back</button></div>
   </form>`;
   const nat = document.getElementById('nat'), country = document.getElementById('country');
-  nat.addEventListener('change', () => { if (hasLeagues(nat.value)) country.value = nat.value; });
+  const clubSel = document.getElementById('club');
+  let world = null;
+  const parsedNames = names ? parseNames(names) : null;
+  const useNames = () => { const u = document.getElementById('usenames'); return !!(u && u.checked); };
+  // The country is built here so you can see and choose its clubs.
+  const buildWorld = () => { seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0); world = buildCountry(country.value); fillClubs(); };
+  const fillClubs = () => {
+    applyNames(world, useNames() ? parsedNames : null);
+    const bg = main.querySelector('input[name=bg]:checked').value;
+    const keep = clubSel.value;
+    clubSel.innerHTML = `<option value="">Pick one for me</option>` + clubChoices(world, bg).map(L => `<optgroup label="${esc(L.name)}">${L.clubs.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+    if ([...clubSel.options].some(o => o.value === keep)) clubSel.value = keep;
+  };
+  nat.addEventListener('change', () => { if (hasLeagues(nat.value) && country.value !== nat.value) { country.value = nat.value; buildWorld(); } });
+  country.addEventListener('change', buildWorld);
+  main.querySelectorAll('input[name=bg]').forEach(r => r.addEventListener('change', fillClubs));
+  const u = document.getElementById('usenames'); if (u) u.addEventListener('change', fillClubs);
+  buildWorld();
   on('rnd', () => { const r = randomName(nat.value); document.getElementById('first').value = r.first; document.getElementById('last').value = r.last; say(`${r.first} ${r.last}`); });
   on('back', title);
   document.getElementById('create').addEventListener('submit', e => {
@@ -128,7 +146,7 @@ function createScreen() {
     const last = document.getElementById('last').value.trim() || nm.last;
     const bg = main.querySelector('input[name=bg]:checked').value;
     const use = document.getElementById('usenames');
-    S = newCareer({ first, last, nat: nat.value, country: country.value, pos: document.getElementById('pos').value, foot: document.getElementById('foot').value, bg, namesText: use && use.checked ? names : '' });
+    S = newCareer({ first, last, nat: nat.value, country: country.value, pos: document.getElementById('pos').value, foot: document.getElementById('foot').value, bg, namesText: use && use.checked ? names : '', world, clubId: clubSel.value });
     page = 'week'; weekReport = null;
     autosave();
     render();

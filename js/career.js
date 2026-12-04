@@ -13,27 +13,30 @@ export function dateText(d) { const x = new Date(d); return `${x.getUTCDate()} $
 function youthStr(str) { return Math.round((30 + (str - 40) * 0.4 + normal() * 2) * 10) / 10; }
 
 export function newCareer(opts) {
-  seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0);
-  const country = buildCountry(opts.country);
+  if (!opts.world) seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+  const country = opts.world || buildCountry(opts.country);
   const S = {
     v: 1, country, namesText: opts.namesText || '', year: 2026,
     player: createPlayer(opts), log: [], history: [],
     plan: { focus: 'position', intensity: 'normal', free: 'rest' },
   };
   if (S.namesText) applyNames(country, parseNames(S.namesText));
-  const levels = country.levels;
-  const last = levels.length - 1;
-  let pool;
-  if (opts.bg === 'top') pool = levels[0].clubs.slice(0, Math.min(8, levels[0].clubs.length));
-  else if (opts.bg === 'local') pool = levels[last].clubs;
-  else pool = levels[Math.min(1, last)].clubs;
-  const club = pick(pool);
+  const chosen = opts.clubId && allClubs(country).find(c => c.id === opts.clubId);
+  const club = chosen || pick(clubChoices(country, opts.bg).flatMap(L => L.clubs).slice(0, opts.bg === 'top' ? 8 : 999));
   S.clubId = club.id;
   S.coach = randomName(opts.country).last;
   S.player.startOvr = overall(S.player);
   startSeason(S);
   addLog(S, `You join the ${club.name} academy as a fifteen-year-old ${POSITIONS[S.player.pos].name.toLowerCase()}. Your youth coach is ${S.coach}.`);
   return S;
+}
+
+// Clubs that fit a background: top academies are at the top level, small local clubs at the bottom two,
+// and a late developer can be anywhere.
+export function clubChoices(country, bg) {
+  const L = country.levels, last = L.length - 1;
+  const idx = bg === 'top' ? [0] : bg === 'local' ? [...new Set([Math.max(0, last - 1), last])] : L.map((_, i) => i);
+  return idx.map(i => ({ name: L[i].name, clubs: L[i].clubs.slice().sort((a, b) => a.name.localeCompare(b.name)) }));
 }
 
 export function club(S) { return allClubs(S.country).find(c => c.id === S.clubId); }
