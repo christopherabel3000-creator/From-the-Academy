@@ -26,6 +26,7 @@ export function newCareer(opts) {
   S.clubId = club.id;
   S.coach = randomName(opts.country).last;
   S.player.startOvr = overall(S.player);
+  S.clubChosen = true;
   startSeason(S);
   addLog(S, `You join the ${club.name} academy as a fifteen-year-old ${POSITIONS[S.player.pos].name.toLowerCase()}. Your youth coach is ${S.coach}.`);
   return S;
@@ -37,6 +38,20 @@ export function clubChoices(country, bg) {
   const L = country.levels, last = L.length - 1;
   const idx = bg === 'top' ? [0] : bg === 'local' ? [...new Set([Math.max(0, last - 1), last])] : L.map((_, i) => i);
   return idx.map(i => ({ name: L[i].name, clubs: L[i].clubs.slice().sort((a, b) => a.name.localeCompare(b.name)) }));
+}
+
+// Move to another academy (for careers started before you could choose a club). The season starts again
+// at the new club; your skills stay as they are.
+export function changeClub(S, id) {
+  S.clubChosen = true;
+  if (!id || id === S.clubId) return false;
+  S.clubId = id;
+  S.rival = null;
+  S.seasonOver = false;
+  startSeason(S);
+  S.player.season.apps = 0;
+  addLog(S, `You join the ${club(S).name} academy.`);
+  return true;
 }
 
 export function club(S) { return allClubs(S.country).find(c => c.id === S.clubId); }

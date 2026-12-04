@@ -3,7 +3,7 @@ import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
 import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames, applyNames, buildCountry } from './world.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
-import { newCareer, clubChoices, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club } from './career.js';
+import { newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club } from './career.js';
 import { runToNext, choose, scoreLine } from './match.js';
 
 const main = document.getElementById('main');
@@ -52,6 +52,7 @@ function showNav(show) {
 function render() {
   if (!S) return title();
   if (S.match) { showNav(false); return matchScreen(); }
+  if (!S.clubChosen) { showNav(false); clubPickScreen(); return focusHeading(); }
   showNav(true);
   ({ week: weekScreen, player: playerScreen, club: clubScreen, news: newsScreen, menu: menuScreen })[page]();
   focusHeading();
@@ -152,6 +153,24 @@ function createScreen() {
     render();
   });
   focusHeading();
+}
+
+// ---------- Choosing a club in a career started before clubs could be chosen ----------
+
+function clubPickScreen() {
+  const cur = club(S);
+  const bg = S.player.bg;
+  main.innerHTML = `<h2>Choose your academy club</h2>
+  <p>You can now choose your club. You are at ${esc(cur.name)}. If you move, this season starts again from August at your new club; your skills stay as they are.</p>
+  <label for="club">Academy club</label><select id="club"><option value="">Stay at ${esc(cur.name)}</option>${clubChoices(S.country, bg).map(L => `<optgroup label="${esc(L.name)}">${L.clubs.filter(c => c.id !== cur.id).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select>
+  <div class="actions"><button id="pick">Confirm</button></div>`;
+  on('pick', () => {
+    const moved = changeClub(S, document.getElementById('club').value);
+    weekReport = null; page = 'week';
+    autosave();
+    render();
+    say(moved ? `You join ${club(S).name}.` : `You stay at ${cur.name}.`);
+  });
 }
 
 // ---------- This week ----------
