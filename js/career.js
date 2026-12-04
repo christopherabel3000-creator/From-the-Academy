@@ -3,6 +3,7 @@ import { seedRng, rand, randInt, pick, chance, normal, shuffle } from './shared/
 import { buildCountry, applyNames, parseNames, randomName, allClubs } from './world.js';
 import { createPlayer, overall, trainWeek, growthSpurt, injure, INTENSITY, BACKGROUNDS, newSeasonStats, POSITIONS } from './player.js';
 import { newMatch, quickResult } from './match.js';
+import { proDecisionDue, startProDecision, applyContract, trialVerdict, youthLevel } from './path.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -19,7 +20,9 @@ export function newCareer(opts) {
     v: 1, country, namesText: opts.namesText || '', year: 2026,
     player: createPlayer(opts), log: [], history: [],
     plan: { focus: 'position', intensity: 'normal', free: 'rest' },
+    status: 'schoolboy', contract: null,
   };
+  S.player.money = 0;
   if (S.namesText) applyNames(country, parseNames(S.namesText));
   const chosen = opts.clubId && allClubs(country).find(c => c.id === opts.clubId);
   const club = chosen || pick(clubChoices(country, opts.bg).flatMap(L => L.clubs).slice(0, opts.bg === 'top' ? 8 : 999));
@@ -63,8 +66,10 @@ function buildLeague(S) {
   const near = allClubs(S.country).filter(c => c.id !== me.id)
     .map(c => ({ c, k: Math.abs(c.level - me.level) + rand() * 0.9 }))
     .sort((x, y) => x.k - y.k).slice(0, 11).map(x => x.c);
-  const teams = [me, ...near].map(c => ({ id: c.id, ystr: youthStr(c.str) }));
-  const name = me.level === 0 ? 'Under-18 Elite League' : me.level >= levels.length - 1 ? 'Under-18 Development League' : 'Under-18 Professional League';
+  const u21 = S.player.age >= 18;
+  const teams = [me, ...near].map(c => ({ id: c.id, ystr: youthStr(c.str) + (u21 ? 5 : 0) }));
+  const age = u21 ? 'Under-21' : 'Under-18';
+  const name = me.level === 0 ? `${age} Elite League` : me.level >= levels.length - 1 ? `${age} Development League` : `${age} Professional League`;
   return { name, teams };
 }
 
@@ -174,6 +179,8 @@ export function playWeek(S, plan) {
   const after = overall(p);
   if (after > before) rep.push(`Your overall rating is up to ${after}.`);
   S.playedLast = false;
+  if (S.contract && S.contract.wage) p.money = (p.money || 0) + S.contract.wage;
+  if (proDecisionDue(S)) { const t = startProDecision(S); rep.push(t); addLog(S, t); }
   // Match this week?
   const fix = myFixture(S);
   if (fix) S.pending = prepareMatch(S, fix);
@@ -195,17 +202,16 @@ function prepareMatch(S, fix) {
     else if (diff > -12 || chance(0.2)) { role = 'bench'; note = `${S.rival.first} ${S.rival.last} starts; you are on the bench.`; }
     else { role = 'out'; note = `You are left out of the squad. ${S.rival.first} ${S.rival.last} starts.`; }
   }
-  return { fix, home, oppId, role, note };
+  return { fix, home, oppId, role, note, usBase: team(S, S.clubId).ystr, themStr: team(S, oppId).ystr };
 }
 
 // Kick off the pending match.
 export function kickOff(S) {
   const P = S.pending;
-  const me = team(S, S.clubId), opp = team(S, P.oppId);
   const p = S.player;
-  const usStr = me.ystr + (P.role === 'start' ? (overall(p) - me.ystr) / 11 : 0);
+  const usStr = P.usBase + (P.role === 'start' ? (overall(p) - P.usBase) / 11 : 0);
   S.match = newMatch({
-    us: clubName(S, S.clubId), them: clubName(S, P.oppId), home: P.home, usStr, themStr: opp.ystr,
+    us: clubName(S, P.trial ? P.trialClub : S.clubId), them: clubName(S, P.oppId), home: P.home, usStr, themStr: P.themStr,
     role: P.role, player: p, teammates: S.teammates, oppPlayers: Array.from({ length: 12 }, () => randomName(S.country.code).last),
   });
   return S.match;
@@ -218,6 +224,16 @@ export function afterMatch(S) {
   const P = S.pending;
   const report = [];
   const [us, them] = m.score;
+  if (P.trial) {
+    const st = m.stats;
+    p.cond = clamp(p.cond - 10, 0, 100);
+    report.push(`Your rating: ${st.r} out of 10. ${statLine(st)}`);
+    const v = trialVerdict(S, P.trialClub, st.r);
+    report.push(v.text);
+    addLog(S, `Trial at ${clubName(S, P.trialClub)}: rated ${st.r}. ${v.ok ? 'They offered you a deal.' : 'No offer.'}`);
+    S.match = null; S.pending = null;
+    return report;
+  }
   const [hs, as] = P.home ? [us, them] : [them, us];
   P.fix.hs = hs; P.fix.as = as;
   recordResult(S, P.fix);
@@ -316,10 +332,13 @@ export function nextSeason(S) {
   const r = seasonReview(S);
   S.history.push(r);
   S.player.career.push(r);
+  const from = clubName(S, S.clubId);
+  const moved = applyContract(S);
   S.player.age++;
-  S.rival.age++;
+  if (S.rival) S.rival.age++;
   S.year++;
   S.seasonOver = false;
   startSeason(S);
+  if (moved) addLog(S, `You leave ${from} and join ${clubName(S, S.clubId)}.`);
   addLog(S, `A new season begins. You are now ${S.player.age}.`);
 }

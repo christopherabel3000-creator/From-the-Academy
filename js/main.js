@@ -5,6 +5,7 @@ import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames,
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
 import { newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club } from './career.js';
 import { runToNext, choose, scoreLine } from './match.js';
+import { migrate, summer, askForMore, sign, declineAll, trialMatch, fallback, offerText, contractText, money } from './path.js';
 
 const main = document.getElementById('main');
 const nav = document.getElementById('nav');
@@ -31,6 +32,7 @@ function loadFrom(text) {
   S = data;
   seedRng(S.rng || 1);
   if (S.namesText) applyNames(S.country, parseNames(S.namesText));
+  migrate(S);
   page = 'week'; weekReport = null;
 }
 function slotLabel(n) {
@@ -53,6 +55,8 @@ function render() {
   if (!S) return title();
   if (S.match) { showNav(false); return matchScreen(); }
   if (!S.clubChosen) { showNav(false); clubPickScreen(); return focusHeading(); }
+  if (S.phase === 'decision') { showNav(false); decisionScreen(); return focusHeading(); }
+  if (S.phase === 'trials') { showNav(false); trialsScreen(); return focusHeading(); }
   showNav(true);
   ({ week: weekScreen, player: playerScreen, club: clubScreen, news: newsScreen, menu: menuScreen })[page]();
   focusHeading();
@@ -91,6 +95,9 @@ function howScreen() {
   <p>You compete with a rival for your position. The coach picks on ability, form, fitness, mood and what he thinks of you. Good decisions in matches and hard work in training raise his opinion.</p>
   <h3>Match day</h3>
   <p>The match runs around you. At your key moments it stops and you choose what to do. Read the situation: the details in each moment make some choices smarter than others. Your skills, your fitness and a little luck decide what happens. After the match you get a rating out of 10.</p>
+  <h3>Scholarship and your first contract</h3>
+  <p>At the end of your first season the academy decides whether to offer you a two-year scholarship. In February of your second scholarship year comes decision day: a professional contract, or release in the summer. Other clubs that have been watching can make offers too. You can ask for a better professional offer once; the club may improve it or hold firm.</p>
+  <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -269,8 +276,15 @@ function matchReport() {
   const m = S.match;
   const res = m.score[0] > m.score[1] ? 'won' : m.score[0] < m.score[1] ? 'lost' : 'drew';
   const head = `Full time: ${scoreLine(m)}. You ${res}.`;
+  const trial = S.pending && S.pending.trial;
   const rep = afterMatch(S);
   autosave();
+  if (trial) {
+    main.innerHTML = `<h2>${esc(head)}</h2><ul>${rep.map(r => `<li>${esc(r)}</li>`).join('')}</ul><div class="actions"><button id="go">Continue</button></div>`;
+    on('go', () => render());
+    focusHeading();
+    return;
+  }
   weekReport = `<h2>${esc(head)}</h2>${rep.length ? `<ul>${rep.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}`;
   page = 'week';
   render();
@@ -291,10 +305,100 @@ function reviewScreen() {
   <dt>Overall rating</dt><dd>${r.ovrFrom} to ${r.ovrTo}</dd>
   </dl>
   <p>${esc(verdict(r))}</p>
-  <p>Scholarship offers, release and trials, and your first professional contract arrive in the next update. For now you carry on in the academy.</p>
-  <div class="actions"><button id="next">Start the next season</button></div>`;
-  on('next', () => { nextSeason(S); weekReport = null; autosave(); render(); });
+  <div class="actions"><button id="next">Continue to the summer</button></div>`;
+  on('next', () => {
+    const t = summer(S);
+    if (t) { summerNote = t; autosave(); render(); return; }
+    startNext();
+  });
 }
+
+let summerNote = '';
+// Into the next season, once the summer's business is done.
+function startNext() {
+  const from = club(S).name;
+  nextSeason(S);
+  const to = club(S).name;
+  weekReport = `<h2>A new season</h2><p>You are ${S.player.age}. ${esc(contractText(S, S.contract))}.${from !== to ? ` A fresh start at ${esc(to)}.` : ''}</p>`;
+  summerNote = '';
+  autosave();
+  render();
+}
+function afterBusiness() { if (S.seasonOver && !S.phase) startNext(); else { autosave(); render(); } }
+
+// ---------- Offers ----------
+
+function decisionScreen() {
+  const kind = S.decisionKind;
+  const title = kind === 'scholar' ? 'Scholarship decision' : kind === 'pro' ? 'Professional contract decision' : 'Contract decision';
+  const offers = S.offers || [];
+  const intro = summerNote || (kind === 'pro' ? '' : '');
+  main.innerHTML = `<h2>${title}</h2>
+  ${intro ? `<p>${esc(intro)}</p>` : ''}
+  ${offers.length ? `<p>${offers.length === 1 ? 'You have one offer.' : `You have ${offers.length} offers.`}</p>
+  <ul class="plain">${offers.map((o, i) => `<li><p>${esc(offerText(S, o))}${o.clubId === S.clubId ? ' (your club)' : ''}.</p>
+  <div class="actions"><button data-sign="${i}">Sign</button>${o.asked || o.type === 'scholar' ? '' : `<button data-ask="${i}">Ask for more</button>`}</div></li>`).join('')}</ul>`
+  : '<p>No club has made you an offer.</p>'}
+  <div class="actions"><button id="decline">${offers.length ? 'Turn them all down' : 'Continue'}</button></div>`;
+  main.querySelectorAll('[data-sign]').forEach(b => b.addEventListener('click', () => {
+    const o = offers[+b.dataset.sign];
+    const t = offerText(S, o);
+    sign(S, o);
+    addLogText(`Signed: ${t}.`);
+    summerNote = '';
+    afterBusiness();
+    say(`Signed with ${club(S) && o.clubId === S.clubId ? club(S).name : t.split(':')[0]}.`);
+  }));
+  main.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', () => {
+    const r = askForMore(S, offers[+b.dataset.ask]);
+    autosave();
+    decisionScreen();
+    say(r.text);
+    const btn = main.querySelector(`[data-sign="${b.dataset.ask}"]`); if (btn) btn.focus();
+  }));
+  on('decline', () => {
+    declineAll(S);
+    summerNote = kind === 'pro' ? '' : 'You are released. Clubs have invited you for trials.';
+    if (kind === 'pro') addLogText('You turned down a professional contract. You will be released in the summer.');
+    afterBusiness();
+  });
+}
+function addLogText(t) { S.log.unshift({ d: S.weeks[Math.min(S.week, S.weeks.length - 1)].date, t }); }
+
+// ---------- Trials ----------
+
+function trialsScreen() {
+  const T = S.trials;
+  const name = id => clubName(S, id);
+  if (T.offer) {
+    main.innerHTML = `<h2>Trial offer</h2><p>${esc(offerText(S, T.offer))}.</p>
+    <div class="actions"><button id="acc">Sign</button>${T.left > 0 && T.invites.some(id => !T.done.includes(id)) ? '<button id="rej">Turn it down and keep trying</button>' : ''}</div>`;
+    on('acc', () => { const t = offerText(S, T.offer); sign(S, T.offer); addLogText(`Signed after a trial: ${t}.`); summerNote = ''; afterBusiness(); });
+    on('rej', () => { T.offer = null; autosave(); render(); });
+    return;
+  }
+  const left = T.invites.filter(id => !T.done.includes(id));
+  const what = T.kind === 'scholar' ? 'a scholarship' : 'a contract';
+  if (!T.left || !left.length) {
+    const t = fallback(S);
+    addLogText(t);
+    main.innerHTML = `<h2>Trials over</h2><p>${esc(t)}</p><div class="actions"><button id="go">Continue</button></div>`;
+    on('go', () => { summerNote = ''; afterBusiness(); });
+    return;
+  }
+  main.innerHTML = `<h2>Trials</h2>
+  ${summerNote ? `<p>${esc(summerNote)}</p>` : ''}
+  <p>You are looking for ${what}. You have time for ${T.left} more ${T.left === 1 ? 'trial' : 'trials'}. Each trial is one match.</p>
+  <ul class="plain">${left.map(id => `<li><button data-trial="${id}">Trial at ${esc(name(id))} (${esc(S.country.levels[allLevel(id)].name)})</button></li>`).join('')}</ul>`;
+  main.querySelectorAll('[data-trial]').forEach(b => b.addEventListener('click', () => {
+    unlock();
+    summerNote = '';
+    S.pending = trialMatch(S, b.dataset.trial);
+    kickOff(S);
+    startMatch();
+  }));
+}
+function allLevel(id) { return S.country.levels.findIndex(L => L.clubs.some(c => c.id === id)); }
 function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
 // ---------- Player ----------
@@ -313,7 +417,11 @@ function playerScreen() {
   <dt>Position</dt><dd>${POSITIONS[p.pos].name}</dd>
   <dt>Foot</dt><dd>${{ R: 'Right', L: 'Left', B: 'Both' }[p.foot]}</dd>
   <dt>Nationality</dt><dd>${esc(NATION[p.nat] ? NATION[p.nat].name : p.nat)}</dd>
-  <dt>Club</dt><dd>${esc(club(S).name)} academy</dd>
+  <dt>Club</dt><dd>${esc(club(S).name)}</dd>
+  <dt>Contract</dt><dd>${esc(contractText(S, S.contract))}</dd>
+  ${S.nextContract ? `<dt>Next season</dt><dd>${esc(contractText(S, S.nextContract))}</dd>` : ''}
+  ${S.releasedAtEnd ? '<dt>Next season</dt><dd>Released in the summer</dd>' : ''}
+  <dt>Savings</dt><dd>${money(S, S.player.money || 0)}</dd>
   <dt>Overall</dt><dd>${o}, ${skillWord(o)} (${o - p.startOvr >= 0 ? '+' : ''}${o - p.startOvr} since you joined)</dd>
   <dt>Fitness</dt><dd>${word.cond(p.cond)}</dd>
   <dt>Mood</dt><dd>${word.mor(p.mor)}</dd>
@@ -335,7 +443,7 @@ function clubScreen() {
   const games = [];
   S.weeks.forEach((w, i) => { const f = myFixture(S, i); if (f) games.push({ f, d: w.date }); });
   const r = S.rival;
-  main.innerHTML = `<h2>${esc(club(S).name)} academy</h2>
+  main.innerHTML = `<h2>${esc(club(S).name)} ${S.league.name.startsWith("Under-21") ? "Under-21s" : "Under-18s"}</h2>
   <p>Your rival for the ${POSITIONS[S.player.pos].name.toLowerCase()} spot: ${esc(r.first)} ${esc(r.last)}, ${r.age}, ${skillWord(r.r)}.</p>
   <table><caption>${esc(S.league.name)}</caption><thead><tr><th scope="col">Pos</th><th scope="col">Club</th><th scope="col">P</th><th scope="col">W</th><th scope="col">D</th><th scope="col">L</th><th scope="col">GD</th><th scope="col">Pts</th></tr></thead>
   <tbody>${rows.map((t, i) => `<tr${t.id === S.clubId ? ' class="mine"' : ''}><td>${i + 1}</td><th scope="row">${esc(clubName(S, t.id))}</th><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gd}</td><td>${t.pts}</td></tr>`).join('')}</tbody></table>
@@ -359,6 +467,9 @@ function menuScreen() {
   <div class="actions"><button id="export">Copy save to clipboard</button></div>
   <label for="imp">Paste a save to load it</label><textarea id="imp" rows="3"></textarea>
   <div class="actions"><button id="import">Load pasted save</button></div>
+  <h3>Scholarship and your first contract</h3>
+  <p>At the end of your first season the academy decides whether to offer you a two-year scholarship. In February of your second scholarship year comes decision day: a professional contract, or release in the summer. Other clubs that have been watching can make offers too. You can ask for a better professional offer once; the club may improve it or hold firm.</p>
+  <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
   <h3>Real names</h3>
   <p>${S.namesText ? 'A real names list is in use.' : 'Made-up names are in use.'}</p>
   <label for="namesfile">Choose a names list file</label><input type="file" id="namesfile" accept=".txt,text/plain">
