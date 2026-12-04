@@ -501,7 +501,7 @@ function menuScreen() {
   main.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', () => { store(SLOT(b.dataset.save), serialise()); menuScreen(); say(`Saved to slot ${b.dataset.save}.`); }));
   on('export', async () => { try { await navigator.clipboard.writeText(serialise()); say('Save copied.'); } catch { say('Copying is not allowed here.'); } });
   on('import', () => { try { loadFrom(document.getElementById('imp').value); autosave(); render(); say('Save loaded.'); } catch (e) { say(e.message || 'That save could not be read.'); } });
-  const takeNames = text => {
+  const useList = text => {
     const parsed = parseNames(text);
     if (!Object.keys(parsed).length) { say('No names found in that list.'); return; }
     S.namesText = text;
