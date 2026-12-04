@@ -1,160 +1,155 @@
-// The career: your club, the youth and senior seasons, weekly choices, selection for the youth side and the
-// first team, the manager, loans and the season review.
+// The career: your club, the youth side and the first team in the real world of leagues, play-offs, cups and
+// continental competitions (game.js), weekly choices, selection, the manager, loans and the season review.
 import { seedRng, rand, randInt, pick, chance, normal, shuffle } from './shared/rng.js';
-import { buildCountry, applyNames, parseNames, randomName, allClubs, leagueClubs, upgradeCountry } from './world.js';
 import { createPlayer, overall, trainWeek, growthSpurt, injure, INTENSITY, BACKGROUNDS, newSeasonStats, POSITIONS } from './player.js';
 import { newMatch, quickResult } from './match.js';
 import { proDecisionDue, startProDecision, applyContract, trialVerdict } from './path.js';
 import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
-import { seasonDates, seasonLabel, spansYears, roundRobin, startSenior, clubGamesInWeek, recordSenior, simSeniorWeek, sortTable, rollover, groupOf, record, groupName } from './senior.js';
+import { createWorld, stepDay, findMatch, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
+  parseKey, homeOf, bind, CFG, dayOf } from './game.js';
+import { applyRealNames, parseNames } from './names.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-export function dateText(d) { const x = new Date(d); return `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; }
-export { seasonLabel };
+export function dateText(day) { const x = new Date(day * 864e5); return `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; }
+export { clubName, clubView, seasonInfo };
 
-// Youth team strength from the club's first-team level.
-function youthStr(str) { return Math.round((30 + (str - 40) * 0.4 + normal() * 2) * 10) / 10; }
+// ---------- A new world and a new career ----------
+
+// The world on 1 July 2026, moved on (if needed) until the chosen country's next season is about to start.
+export function prepareWorld(code) {
+  seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0);
+  const S = { world: createWorld(dayOf(2026, 7, 1)) };
+  const Lx = S.world.lite.c[code];
+  const first = Math.min(...Lx.divs.flatMap(d => d.fx.map(f => f[0])));
+  if (first < S.world.date + 10) {
+    // The season is under way (a calendar-year league): play on to the start of the next one.
+    const n = Lx.history.length;
+    for (let d = S.world.date + 1; Lx.history.length === n && d < S.world.date + 400; d++) stepDay(S, d);
+  }
+  return S.world;
+}
+
+// Clubs that fit a background: top academies at the top level, small local clubs at the bottom two league
+// levels, a late developer anywhere.
+export function clubChoices(world, code, bg) {
+  const S = { world };
+  const levels = levelList(code).filter(l => !l.feeder);
+  const last = levels.length - 1;
+  const idx = bg === 'top' ? [0] : bg === 'local' ? [...new Set([Math.max(0, last - 1), last])] : levels.map((_, i) => i);
+  const all = nationalClubs(S, code);
+  return idx.map(i => ({ name: levels[i].name, clubs: all.filter(c => c.level === i).sort((a, b) => a.name.localeCompare(b.name)) }));
+}
 
 export function newCareer(opts) {
-  if (!opts.world) seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0);
-  const country = opts.world || buildCountry(opts.country);
+  const world = opts.world || prepareWorld(opts.country);
   const S = {
-    v: 1, country, namesText: opts.namesText || '',
-    // Leagues that run over the calendar year start their first season the following year.
-    year: spansYears(country) ? 2026 : 2027,
+    v: 3, world, home: opts.country, namesText: opts.namesText || '',
     player: createPlayer(opts), log: [], history: [],
     plan: { focus: 'position', intensity: 'normal', free: 'rest' },
-    status: 'schoolboy', contract: null, ft: false, loan: null, queue: [],
+    status: 'schoolboy', contract: null, ft: false, loan: null,
   };
-  S.player.money = 0;
-  if (S.namesText) applyNames(country, parseNames(S.namesText));
-  const chosen = opts.clubId && allClubs(country).find(c => c.id === opts.clubId);
-  const club = chosen || pick(clubChoices(country, opts.bg).flatMap(L => L.clubs).slice(0, opts.bg === 'top' ? 8 : 999));
-  S.clubId = club.id;
-  S.coach = randomName(opts.country).last;
+  bind(S);
+  if (S.namesText && !opts.namesApplied) applyRealNames(S.world, parseNames(S.namesText));
+  const p = S.player;
+  p.money = 0;
+  // Born in the summer: fifteen now.
+  p.birth = world.date - Math.round(15 * 365.25) - randInt(0, 300);
+  const chosen = opts.clubId && clubOf(S, opts.clubId) ? opts.clubId : null;
+  const choices = clubChoices(world, S.home, opts.bg).flatMap(L => L.clubs);
+  S.clubId = chosen || pick(choices.slice(0, opts.bg === 'top' ? 8 : 999)).key;
+  S.coach = randomName(S.home).last;
   S.mgr = newManager(S);
-  S.player.startOvr = overall(S.player);
+  p.startOvr = overall(p);
   S.clubChosen = true;
   startSeason(S);
-  addLog(S, `You join the ${club.name} academy as a fifteen-year-old ${POSITIONS[S.player.pos].name.toLowerCase()}. Your youth coach is ${S.coach}.`);
+  addLog(S, `You join the ${clubName(S, S.clubId)} academy as a fifteen-year-old ${POSITIONS[p.pos].name.toLowerCase()}. Your youth coach is ${S.coach}.`);
   return S;
 }
 
-function newManager(S) { return { name: randomName(S.country.code).last, opinion: 45 }; }
+function newManager(S) { return { name: randomName(S.home).last, opinion: 45 }; }
+const names = (S, n) => Array.from({ length: n }, () => randomName(S.home).last);
 
-// Clubs that fit a background: top academies are at the top level, small local clubs at the bottom two,
-// and a late developer can be anywhere.
-export function clubChoices(country, bg) {
-  const L = country.levels, last = L.length - 1;
-  const idx = bg === 'top' ? [0] : bg === 'local' ? [...new Set([Math.max(0, last - 1), last])] : L.map((_, i) => i);
-  return idx.map(i => ({ name: L[i].name, clubs: L[i].clubs.slice().sort((a, b) => a.name.localeCompare(b.name)) }));
-}
-
-// Move to another academy (for careers started before you could choose a club). The season starts again.
-export function changeClub(S, id) {
-  S.clubChosen = true;
-  if (!id || id === S.clubId) return false;
-  S.clubId = id;
-  S.rival = null; S.srival = null; S.mgr = newManager(S);
-  S.seasonOver = false;
-  startSeason(S);
-  addLog(S, `You join the ${club(S).name} academy.`);
-  return true;
-}
-
-export const clubById = (S, id) => allClubs(S.country).find(c => c.id === id);
-export function club(S) { return clubById(S, S.clubId); }
-export function clubName(S, id) { const c = clubById(S, id); return c ? c.name : 'Unknown'; }
-
-// Bring older saves up to this version.
-export function upgradeSave(S) {
-  upgradeCountry(S.country);
-  if (!S.mgr) S.mgr = newManager(S);
-  if (S.ft === undefined) S.ft = false;
-  if (S.loan === undefined) S.loan = null;
-  if (!S.player.seasonSr) S.player.seasonSr = newSeasonStats();
-  if (!S.player.formSr) S.player.formSr = [];
-  if (!S.sen || !S.sen.scheds) {
-    startSenior(S);
-    S.strOf = Object.fromEntries(allClubs(S.country).map(c => [c.id, c.str]));
-  }
-  if (!S.srival) S.srival = newSeniorRival(S, S.clubId);
-  if (!S.teammatesSr) S.teammatesSr = names(S, 16);
-  if (S.pending && !S.pending.kind) Object.assign(S.pending, { kind: 'youth', clubId: S.clubId });
-  if (!S.queue) S.queue = S.pending ? [S.pending] : [];
-  if (S.league && S.weeks && S.weeks.some(w => w.round === undefined)) S.weeks.forEach(w => { if (w.round === undefined) w.round = null; });
-}
-
-const names = (S, n) => Array.from({ length: n }, () => randomName(S.country.code).last);
+export const age = (S, day = S.world.date) => Math.floor((day - S.player.birth) / 365.25);
+export function addLog(S, text) { S.log.unshift({ d: S.world.date, t: text }); if (S.log.length > 500) S.log.length = 500; }
 
 // ---------- Seasons ----------
 
-// The youth league: your club and eleven others around its level (Under-18s to 17, Under-21s from 18 to 21).
-function buildLeague(S) {
-  const me = club(S);
-  const near = leagueClubs(S.country).filter(c => c.id !== me.id)
-    .map(c => ({ c, k: Math.abs(c.level - me.level) + rand() * 0.9 }))
-    .sort((x, y) => x.k - y.k).slice(0, 11).map(x => x.c);
-  const u21 = S.player.age >= 18;
-  const teams = [me, ...near].map(c => ({ id: c.id, ystr: youthStr(c.str) + (u21 ? 5 : 0) }));
-  const age = u21 ? 'Under-21' : 'Under-18';
-  const last = S.country.levels.length - 1;
-  const lvl = Math.min(me.level, last);
-  const name = lvl === 0 ? `${age} Elite League` : lvl >= last ? `${age} Development League` : `${age} Professional League`;
-  return { name, teams };
+// Where the season is: 0 at the first match day, 1 at the last.
+export function seasonFraction(S, day = S.world.date) {
+  const i = S.sinfo;
+  return clamp((day - i.start) / Math.max(1, i.end - i.start), 0, 1);
 }
 
 export function youthEligible(S) { return S.player.age <= 21 && !S.loan; }
 
+// The youth league: your club and eleven others around its level, played on Sundays across the season.
+function buildYouth(S) {
+  const me = clubView(S, S.clubId);
+  const pool = nationalClubs(S, S.home).filter(c => c.key !== me.key && !c.feeder);
+  const near = pool.map(c => ({ c, k: Math.abs(c.level - me.level) + rand() * 0.9 })).sort((x, y) => x.k - y.k).slice(0, 11).map(x => x.c);
+  const u21 = S.player.age >= 18;
+  const ystr = str => Math.round((30 + (str - 40) * 0.4 + normal() * 2 + (u21 ? 5 : 0)) * 10) / 10;
+  const teams = [me, ...near].map(c => ({ id: c.key, ystr: ystr(c.str) }));
+  const nl = levelList(S.home).filter(l => !l.feeder).length;
+  const lvl = Math.min(me.level, nl - 1);
+  const ageName = u21 ? 'Under-21' : 'Under-18';
+  const name = lvl === 0 ? `${ageName} Elite League` : lvl >= nl - 1 ? `${ageName} Development League` : `${ageName} Professional League`;
+  const ids = shuffle(teams.map(t => t.id));
+  const n = ids.length, base = [];
+  const t = ids.slice();
+  for (let r = 0; r < n - 1; r++) {
+    const g = [];
+    for (let i = 0; i < n / 2; i++) { const a = t[i], b = t[n - 1 - i]; g.push(r % 2 ? [b, a] : [a, b]); }
+    base.push(g); t.splice(1, 0, t.pop());
+  }
+  const rounds = [...base, ...base.map(g => g.map(([a, b]) => [b, a]))];
+  const sundays = [];
+  const from = Math.max(S.sinfo.start, S.world.date) + 1;
+  for (let d = from; d <= S.sinfo.end; d++) if (new Date(d * 864e5).getUTCDay() === 0) sundays.push(d);
+  const days = rounds.map((_, r) => sundays[Math.floor(r * sundays.length / rounds.length)] || S.sinfo.end);
+  return {
+    name, teams, rounds: rounds.map((g, r) => ({ day: days[r], games: g.map(([h, a]) => ({ h, a, hs: null, as: null })) })),
+    table: Object.fromEntries(teams.map(x => [x.id, { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }])),
+  };
+}
+
 export function startSeason(S) {
   const p = S.player;
-  const { start, weeks: W } = seasonDates(S.country, S.year);
-  S.weeks = Array.from({ length: W }, (_, i) => ({ date: start + i * 7 * 864e5, round: null }));
-  S.week = 0;
-  S.queue = [];
-  S.pending = null;
-  // Youth league.
-  if (youthEligible(S)) {
-    S.league = buildLeague(S);
-    const rounds = roundRobin(shuffle(S.league.teams.map(t => t.id)), 2);
-    const slots = S.weeks.map((w, i) => i).filter(i => i >= 1);
-    rounds.forEach((g, r) => { S.weeks[slots[Math.floor(r * slots.length / rounds.length)]].round = r; });
-    S.rounds = rounds.map(g => g.map(([h, a]) => ({ h, a, hs: null, as: null })));
-    S.table = Object.fromEntries(S.league.teams.map(t => [t.id, { p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }]));
-  } else { S.league = null; S.rounds = []; S.table = {}; }
-  // Senior leagues.
-  S.strOf = Object.fromEntries(allClubs(S.country).map(c => [c.id, c.str]));
-  startSenior(S);
+  p.age = age(S);
+  const code = parseKey(S.clubId)[0];
+  S.sinfo = seasonInfo(S, code);
+  S.year = S.sinfo.season;
+  S.label = S.sinfo.label;
+  S.youth = youthEligible(S) ? buildYouth(S) : null;
   p.season = newSeasonStats();
   p.seasonSr = newSeasonStats();
   p.seasonStartOvr = overall(p);
   p.form = []; p.formSr = [];
-  if (S.league && (!S.rival || S.rival.age >= (p.age >= 18 ? 22 : 18))) {
-    const nm = randomName(S.country.code);
-    const me = S.league.teams[0];
-    S.rival = { first: nm.first, last: nm.last, age: p.age >= 18 ? randInt(19, 20) : randInt(16, 17), r: Math.round((me.ystr + 1 + normal() * 2.5) * 10) / 10 };
+  if (S.youth && (!S.rival || S.rival.age >= (p.age >= 18 ? 22 : 18))) {
+    const nm = randomName(S.home);
+    S.rival = { first: nm.first, last: nm.last, age: p.age >= 18 ? randInt(19, 20) : randInt(16, 17), r: Math.round((S.youth.teams[0].ystr + 1 + normal() * 2.5) * 10) / 10 };
   }
   if (!S.srival || chance(0.35)) S.srival = newSeniorRival(S, S.clubId);
   S.teammates = names(S, 16);
   S.teammatesSr = names(S, 16);
-  S.windowAsked = false;
-  S.missedSr = 0;
-  S.bids = [];
+  S.windowAsked = false; S.windowOpened = false; S.missedSr = 0; S.bids = [];
+  S.seasonOver = false;
+  S.hold = null; S.force = null; S.pending = null;
+  S.midCheck = false;
   const t = firstTeamCheck(S);
   if (t) addLog(S, t);
 }
 
-function newSeniorRival(S, clubId) {
-  const nm = randomName(S.country.code);
-  return { first: nm.first, last: nm.last, age: randInt(22, 30), r: Math.round((S.strOf ? S.strOf[clubId] : clubById(S, clubId).str) + 1 + normal() * 2.5) };
+function newSeniorRival(S, key) {
+  const nm = randomName(S.home);
+  return { first: nm.first, last: nm.last, age: randInt(22, 30), r: Math.round(strOf(S, key) + 1 + normal() * 2.5) };
 }
 
-// The manager calls you up to the first-team squad when you are close to the level.
 function firstTeamCheck(S) {
-  if (S.ft || S.status === 'schoolboy' && S.player.age < 16) return null;
-  const gap = overall(S.player) - S.strOf[S.clubId];
+  if (S.ft || S.player.age < 16) return null;
+  const gap = overall(S.player) - strOf(S, S.clubId);
   const need = S.player.age <= 16 ? -6 : S.player.age === 17 ? -9 : -12;
   if (gap >= need + (S.mgr.opinion - 50) / 10) {
     S.ft = true;
@@ -163,23 +158,13 @@ function firstTeamCheck(S) {
   return null;
 }
 
-export function addLog(S, text) { S.log.unshift({ d: S.weeks ? S.weeks[Math.min(S.week, S.weeks.length - 1)].date : Date.UTC(S.year, 7, 1), t: text }); if (S.log.length > 400) S.log.length = 400; }
-
-export function myFixture(S, week = S.week) {
-  const w = S.weeks[week];
-  if (!S.league || !w || w.round === null) return null;
-  return S.rounds[w.round].find(g => g.h === S.clubId || g.a === S.clubId);
-}
-function team(S, id) { return S.league.teams.find(t => t.id === id); }
-
 // The club you play first-team football for: your loan club, or your own club once you are in the squad.
 export function seniorClub(S) { return S.loan ? S.loan.clubId : S.ft ? S.clubId : null; }
 
 // ---------- Selection ----------
 
 function formOf(list) { return list.length ? list.slice(-3).reduce((a, b) => a + b, 0) / Math.min(3, list.length) : 6.5; }
-
-export function selectionScore(S) {
+function youthScore(S) {
   const p = S.player;
   return overall(p) + (p.opinion - 50) / 8 + (formOf(p.form) - 6.5) * 1.5 + Math.min(0, (p.cond - 70) / 5) + (p.mor - 60) / 20 + (p.bg === 'local' ? 2 : 0);
 }
@@ -196,16 +181,16 @@ function pickRole(diff, rival, benchGap) {
 
 // ---------- The week ----------
 
-export function loanWindowOpen(S) {
-  const W = S.weeks.length;
-  return S.week >= Math.floor(W * 0.42) && S.week <= Math.floor(W * 0.5);
-}
+export function loanWindowOpen(S) { const f = seasonFraction(S); return !S.seasonOver && f >= 0.42 && f <= 0.5; }
 
+// Train, rest and see what the week brings; the week's days are then played with runWeek.
 export function playWeek(S, plan) {
+  bind(S);
   const p = S.player;
+  p.age = age(S);
   S.plan = { ...plan };
   const rep = [];
-  const lvl = clubById(S, S.clubId).level;
+  const lvl = levelOf(S, S.clubId);
   const coaching = BACKGROUNDS[p.bg].coaching * (lvl === 0 ? 1.04 : 1) * (S.ft ? 1.04 : 1);
   const before = overall(p);
   if (p.inj > 0) {
@@ -230,11 +215,9 @@ export function playWeek(S, plan) {
   if (plan.free === 'video') { p.opinion = clamp(p.opinion + 0.8, 0, 100); if (S.ft) S.mgr.opinion = clamp(S.mgr.opinion + 0.4, 0, 100); }
   p.mor = clamp(p.mor + (62 - p.mor) * 0.08, 0, 100);
   if (p.age <= 18 && p.edu < 30 && chance(0.15)) { p.opinion = clamp(p.opinion - 2, 0, 100); rep.push('The academy staff have spoken to you about your schoolwork.'); }
-  // A little luck.
   if (p.age <= 16 && chance(0.02)) { growthSpurt(p); rep.push('A growth spurt: you are taller, stronger and quicker this week.'); addLog(S, 'A growth spurt.'); }
   else if (!S.ft && chance(0.025)) { S.mgr.opinion = clamp(S.mgr.opinion + 5, 0, 100); rep.push(`Manager ${S.mgr.name} watched training this week and asked your name.`); addLog(S, 'The first-team manager noticed you in training.'); }
   else if (chance(0.02)) { p.mor = clamp(p.mor - 6, 0, 100); rep.push('A rough week at home has knocked your mood.'); }
-  // Rivals keep moving too.
   if (S.rival) S.rival.r = Math.round((S.rival.r + 0.13 + normal() * 0.08) * 100) / 100;
   for (const R of [S.srival, S.loan && S.loan.srival].filter(Boolean)) R.r = Math.round((R.r + (R.age < 25 ? 0.04 : R.age > 30 ? -0.04 : 0) + normal() * 0.05) * 100) / 100;
   const after = overall(p);
@@ -243,45 +226,88 @@ export function playWeek(S, plan) {
   payWeek(S);
   p.settlePen = S.settle > 1 ? 3 : 0;
   if (S.settle > 0) { S.settle--; p.mor = clamp(p.mor - 0.4, 0, 100); if (!S.settle) { rep.push('You feel settled in your new country now.'); addLog(S, 'Settled in.'); } }
-  // The mid-season transfer window.
-  const W = S.weeks.length;
-  if (S.week === Math.floor(W * 0.42)) { const news = openWindow(S, false); news.forEach(t => { rep.push(t); addLog(S, t); }); if (news.length) rep.push('The transfer window is open. See the Career page.'); }
-  if (S.week > Math.floor(W * 0.5) && S.bids && S.bids.length) { S.bids = []; rep.push('The transfer window has closed.'); }
+  if (!S.windowOpened && loanWindowOpen(S)) { S.windowOpened = true; const news = openWindow(S, false); news.forEach(t => { rep.push(t); addLog(S, t); }); if (news.length) rep.push('The transfer window is open. See the Career page.'); }
+  if (S.windowOpened && !loanWindowOpen(S) && S.bids && S.bids.length) { S.bids = []; rep.push('The transfer window has closed.'); }
   if (proDecisionDue(S)) { const t = startProDecision(S); rep.push(t); addLog(S, t); }
-  // Halfway through the season the manager looks again.
-  if (S.week === Math.floor(S.weeks.length / 2)) { const t = firstTeamCheck(S); if (t) { rep.push(t); addLog(S, t); } }
-  // This week's matches.
-  S.queue = buildQueue(S, rep);
-  if (S.queue.length) S.pending = S.queue[0];
-  else endWeek(S);
+  if (!S.midCheck && seasonFraction(S) >= 0.5) { S.midCheck = true; const t = firstTeamCheck(S); if (t) { rep.push(t); addLog(S, t); } }
+  S.weekEnd = S.world.date + 7;
+  S.weekNotes = rep;
   return rep;
 }
 
-function buildQueue(S, rep) {
-  const p = S.player;
-  const q = [];
-  const sc = seniorClub(S);
-  let inSquad = false;
-  if (sc) {
-    for (const g of clubGamesInWeek(S, sc, S.week)) {
-      const home = g.h === sc;
-      const oppId = home ? g.a : g.h;
-      const R = S.loan ? S.loan.srival : S.srival;
-      const sel = p.inj > 0 ? { role: 'out', note: '' } : pickRole(seniorScore(S) - R.r, R, 6);
-      if (sel.role === 'out') { S.missedSr = (S.missedSr || 0) + 1; if (p.inj === 0) rep.push(`${clubName(S, sc)} play ${clubName(S, oppId)} this week. You are not in the matchday squad; ${R.first} ${R.last} starts.`); continue; }
-      inSquad = true;
-      q.push({ kind: 'senior', fix: g, clubId: sc, home, oppId, ...sel, usBase: S.strOf[sc], themStr: S.strOf[oppId] });
+// Play the week's days until your next match, the week's end, or the end of the season.
+// Returns 'match' (S.pending is set), 'season' or 'week'.
+export function runWeek(S) {
+  bind(S);
+  while (S.world.date < S.weekEnd) {
+    const d = S.world.date + 1;
+    if (!S.hold) {
+      const m = ourMatch(S, d);
+      if (m) { S.pending = m; return 'match'; }
+    }
+    stepDay(S, d);
+    if (S.force) { S.lastForced = S.force.res ? { ...S.force } : null; S.force = null; }
+    S.hold = null;
+    playYouthDay(S, d);
+    if (S.world.lite.c[parseKey(S.clubId)[0]].history.length > S.sinfo.seasons && !S.seasonOver) {
+      S.seasonOver = true;
+      return 'season';
     }
   }
-  const yf = myFixture(S);
-  if (yf && !inSquad && p.inj === 0) {
-    const home = yf.h === S.clubId;
-    const oppId = home ? yf.a : yf.h;
-    const sel = S.ft ? { role: 'start', note: 'You drop down to the youth side to keep your sharpness.' } : pickRole(selectionScore(S) - S.rival.r, S.rival, 12);
-    if (sel.role === 'out') rep.push(`You are left out of the youth side this week. ${S.rival.first} ${S.rival.last} starts.`);
-    else q.push({ kind: 'youth', fix: yf, clubId: S.clubId, home, oppId, ...sel, usBase: team(S, S.clubId).ystr, themStr: team(S, oppId).ystr });
+  return 'week';
+}
+
+// Your match on a day: first-team (league, play-offs, cups, continental) if you are picked, otherwise the youth side's.
+function ourMatch(S, d) {
+  const p = S.player;
+  const sc = seniorClub(S);
+  if (sc) {
+    const m = findMatch(S, sc, d);
+    if (m) {
+      const R = S.loan ? S.loan.srival : S.srival;
+      // Managers rotate in the early cup rounds: a young player has a better chance there.
+      const cupBoost = m.kind === 'cup' && !/final|semi/i.test(m.label) ? 3 : 0;
+      const sel = p.inj > 0 ? { role: 'out', note: '' } : pickRole(seniorScore(S) + cupBoost - R.r, R, 6);
+      if (sel.role === 'out') {
+        S.missedSr = (S.missedSr || 0) + 1;
+        if (p.inj === 0) S.weekNotes.push(`${clubName(S, sc)}, ${m.label}, against ${clubName(S, m.hk === sc ? m.ak : m.hk)}: you are not in the matchday squad.`);
+        return null;
+      }
+      S.seniorDay = d;
+      S.hold = { day: d, kind: m.kind, keys: [sc] };
+      const oppId = m.hk === sc ? m.ak : m.hk;
+      return { ...m, senior: true, clubId: sc, home: m.neutral ? null : m.hk === sc, oppId, ...sel, usBase: strOf(S, sc), themStr: strOf(S, oppId) };
+    }
   }
-  return q;
+  if (S.youth && p.inj === 0 && !(S.seniorDay && d - S.seniorDay < 6)) {
+    const R = S.youth.rounds.find(r => r.day === d);
+    const g = R && R.games.find(x => (x.h === S.clubId || x.a === S.clubId) && x.hs === null);
+    if (g) {
+      const sel = S.ft ? { role: 'start', note: 'You drop down to the youth side to keep your sharpness.' } : pickRole(youthScore(S) - S.rival.r, S.rival, 12);
+      if (sel.role === 'out') { S.weekNotes.push(`You are left out of the youth side this week. ${S.rival.first} ${S.rival.last} starts.`); return null; }
+      const team = id => S.youth.teams.find(t => t.id === id);
+      const oppId = g.h === S.clubId ? g.a : g.h;
+      return { day: d, kind: 'youth', label: S.youth.name, fix: g, clubId: S.clubId, home: g.h === S.clubId, oppId, ...sel, usBase: team(S.clubId).ystr, themStr: team(oppId).ystr };
+    }
+  }
+  return null;
+}
+
+function playYouthDay(S, d) {
+  if (!S.youth) return;
+  const R = S.youth.rounds.find(r => r.day === d);
+  if (!R) return;
+  const team = id => S.youth.teams.find(t => t.id === id);
+  for (const g of R.games) {
+    if (g.hs !== null) continue;
+    [g.hs, g.as] = quickResult(team(g.h).ystr, team(g.a).ystr);
+    recordYouth(S, g);
+  }
+}
+function recordYouth(S, g) {
+  const T = S.youth.table, H = T[g.h], A = T[g.a];
+  H.p++; A.p++; H.gf += g.hs; H.ga += g.as; A.gf += g.as; A.ga += g.hs;
+  if (g.hs > g.as) { H.w++; A.l++; H.pts += 3; } else if (g.hs < g.as) { A.w++; H.l++; A.pts += 3; } else { H.d++; A.d++; H.pts++; A.pts++; }
 }
 
 export function kickOff(S) {
@@ -290,13 +316,14 @@ export function kickOff(S) {
   const usStr = P.usBase + (P.role === 'start' ? (overall(p) - P.usBase) / 11 : 0);
   const usId = P.trial ? P.trialClub : P.clubId;
   S.match = newMatch({
-    us: clubName(S, usId), them: clubName(S, P.oppId), home: P.home, usStr, themStr: P.themStr,
-    role: P.role, player: p, teammates: P.kind === 'senior' ? S.teammatesSr : S.teammates, oppPlayers: names(S, 12),
+    us: clubName(S, usId), them: clubName(S, P.oppId), home: P.home !== false, usStr, themStr: P.themStr,
+    role: P.role, player: p, teammates: P.senior ? S.teammatesSr : S.teammates, oppPlayers: names(S, 12),
   });
+  S.match.label = P.label;
   return S.match;
 }
 
-// After the final whistle: your stats, the coach or manager, the table.
+// After the final whistle. A first-team result is handed to the world, which plays the rest of the day.
 export function afterMatch(S) {
   const m = S.match;
   const p = S.player;
@@ -313,13 +340,16 @@ export function afterMatch(S) {
     S.match = null; S.pending = null;
     return report;
   }
-  const senior = P.kind === 'senior';
-  const [hs, as] = P.home ? [us, them] : [them, us];
-  // The fixture itself (after a save is reloaded the pending match holds a copy).
-  const fix = senior ? clubGamesInWeek(S, P.clubId, S.week).find(g => g.h === P.fix.h && g.a === P.fix.a && g.hs === null) : myFixture(S);
-  if (fix) P.fix = fix;
-  P.fix.hs = hs; P.fix.as = as;
-  if (senior) recordSenior(S, P.fix); else record(S.table, P.fix);
+  const senior = !!P.senior;
+  if (senior) {
+    const usHost = P.hk === P.clubId;
+    S.force = { kind: P.kind, hk: P.hk, ak: P.ak, hg: usHost ? us : them, ag: usHost ? them : us, sh: strOf(S, P.hk), sa: strOf(S, P.ak), ko: P.ko };
+  } else {
+    const [hs, as] = P.home ? [us, them] : [them, us];
+    const g = S.youth.rounds.find(r => r.day === P.day).games.find(x => x.h === P.fix.h && x.a === P.fix.a);
+    g.hs = hs; g.as = as;
+    recordYouth(S, g);
+  }
   if (st.r !== null) {
     const s = senior ? p.seasonSr : p.season;
     s.apps++; if (P.role === 'start') s.starts++; else s.sub++;
@@ -339,20 +369,29 @@ export function afterMatch(S) {
     report.push(`Your rating: ${st.r} out of 10. ${statLine(st)}`);
     const who = senior ? `Manager ${S.loan ? S.loan.mgr : S.mgr.name}` : `Coach ${S.coach}`;
     report.push(`${who}: ${coachSays(st, m.coach, P.role)}`);
-    if (senior && s.apps === 1 && !S.loan && p.career.every(c => !c.srApps)) { report.push('Your first-team debut!'); addLog(S, `First-team debut for ${clubName(S, P.clubId)}.`); }
+    if (senior && !S.loan && !S.debut) { S.debut = true; report.push('Your first-team debut!'); addLog(S, `First-team debut for ${clubName(S, P.clubId)}.`); }
     if (chance(0.012 + (senior ? 0.006 : 0) + (p.cond < 50 ? 0.03 : 0))) { const n = injure(p); report.push(`You come off with ${n}. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured in a match: ${n}.`); }
-  } else if (p.inj === 0) {
-    p.mor = clamp(p.mor - (senior && P.role === 'out' ? 2 : 1), 0, 100);
   }
   if (Math.sign(us - them) !== 0) p.mor = clamp(p.mor + Math.sign(us - them) * 1.5, 0, 100);
   const res = us > them ? 'won' : us < them ? 'lost' : 'drew';
-  const label = senior ? clubName(S, P.clubId) : `${clubName(S, P.clubId)} ${S.league.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}`;
-  addLog(S, `${label}, ${P.home ? 'home' : 'away'} to ${m.them}: ${res} ${us}-${them}.${st.r !== null ? ` You played ${st.min} minutes, rated ${st.r}${st.g ? `, ${st.g} ${st.g === 1 ? 'goal' : 'goals'}` : ''}${st.ast ? `, ${st.ast} ${st.ast === 1 ? 'assist' : 'assists'}` : ''}.` : ''}`);
+  const label = senior ? `${clubName(S, P.clubId)}, ${P.label}` : `${clubName(S, P.clubId)} ${S.youth.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}`;
+  addLog(S, `${label}: ${res} ${us}-${them} ${P.home === null ? 'at a neutral ground' : P.home ? 'at home' : 'away'} against ${m.them}.${st.r !== null ? ` You played ${st.min} minutes, rated ${st.r}${st.g ? `, ${st.g} ${st.g === 1 ? 'goal' : 'goals'}` : ''}${st.ast ? `, ${st.ast} ${st.ast === 1 ? 'assist' : 'assists'}` : ''}.` : ''}`);
   S.match = null;
-  S.queue.shift();
-  S.pending = S.queue[0] || null;
-  if (!S.pending) endWeek(S);
+  S.pending = null;
   return report;
+}
+
+// What happened after ninety minutes in a knockout (extra time, penalties), once the world has played the day.
+export function knockoutNote(S) {
+  const F = S.lastForced;
+  S.lastForced = null;
+  if (!F || !F.res || (!F.res.et && !F.res.pens)) return null;
+  const r = F.res;
+  const n = k => clubName(S, k);
+  let t = '';
+  if (r.et) t += `Extra time: ${n(F.hk)} ${r.hg + r.et[0]}, ${n(F.ak)} ${r.ag + r.et[1]}. `;
+  if (r.pens) t += `${r.winner === 0 ? n(F.hk) : n(F.ak)} win ${Math.max(...r.pens)}-${Math.min(...r.pens)} on penalties.`;
+  return t.trim();
 }
 
 function statLine(st) {
@@ -372,25 +411,38 @@ function coachSays(st, c, role) {
   return 'That was poor. I expect much more.';
 }
 
-function endWeek(S) {
-  const w = S.weeks[S.week];
-  if (S.league && w.round !== null) {
-    for (const g of S.rounds[w.round]) {
-      if (g.hs !== null) continue;
-      [g.hs, g.as] = quickResult(team(S, g.h).ystr, team(S, g.a).ystr);
-      record(S.table, g);
-    }
-  }
-  simSeniorWeek(S, S.week);
-  S.week++;
-  if (S.week >= S.weeks.length) S.seasonOver = true;
+export function youthTable(S) {
+  if (!S.youth) return [];
+  return Object.entries(S.youth.table).map(([id, r]) => ({ id, ...r, gd: r.gf - r.ga }))
+    .sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || clubName(S, a.id).localeCompare(clubName(S, b.id)));
 }
 
-export function table(S) { return S.league ? sortTable(S.table, id => clubName(S, id)) : []; }
-export function seniorTable(S, G) { return sortTable(G.table, id => clubName(S, id)); }
-export { groupOf };
+// A break with no match for weeks (the summer, a winter break): you can rest until shortly before the next one.
+export function quietUntil(S) {
+  const next = [];
+  const sc = seniorClub(S) || S.clubId;
+  const [code, id] = parseKey(sc);
+  const Lx = S.world.lite.c[code];
+  for (const d of Lx.divs) for (const f of d.fx) if (f[3] < 0 && (f[1] === id || f[2] === id)) { next.push(f[0]); break; }
+  if (S.youth) for (const R of S.youth.rounds) if (R.day > S.world.date && R.games.some(g => (g.h === S.clubId || g.a === S.clubId) && g.hs === null)) { next.push(R.day); break; }
+  if (!next.length) return null;
+  const first = Math.min(...next);
+  return first - S.world.date > 21 ? first - 7 : null;
+}
+export function skipToPreseason(S) {
+  bind(S);
+  const target = quietUntil(S);
+  if (!target) return;
+  const sc = seniorClub(S);
+  // A cup or continental tie inside the break stops the rest there.
+  while (S.world.date < target && !(sc && findMatch(S, sc, S.world.date + 1))) { stepDay(S, S.world.date + 1); playYouthDay(S, S.world.date); }
+  S.weekEnd = S.world.date;
+  S.player.cond = 100;
+  S.player.inj = 0;
+  S.player.age = age(S);
+}
 
-// ---------- Moving in the mid-season window ----------
+// ---------- Moves in the mid-season window ----------
 
 export function moveNow(S, b) {
   const r = acceptMove(S, b);
@@ -398,24 +450,18 @@ export function moveNow(S, b) {
   S.mgr = newManager(S);
   S.srival = newSeniorRival(S, S.clubId);
   S.teammatesSr = names(S, 16);
-  // The youth league was built around your old club; at the new one you are a first-team player.
-  S.league = null; S.rounds = []; S.table = {};
-  S.queue = []; S.pending = null;
+  S.youth = null;
+  S.pending = null; S.hold = null;
   addLog(S, r.text);
   return r.text;
 }
 
 // ---------- Loans ----------
 
-function recentStarts(S) { return S.player.formSr.length; }
-
-// Ask to go out on loan (in the mid-season window) or be offered one in the summer.
 export function askLoan(S) {
   S.windowAsked = true;
   const p = S.player;
-  if (S.ft && p.seasonSr.starts >= Math.max(3, p.seasonSr.apps * 0.6) && p.seasonSr.apps >= 5) {
-    return { ok: false, text: `Manager ${S.mgr.name}: "You are part of my plans. You are staying."` };
-  }
+  if (S.ft && p.seasonSr.starts >= Math.max(3, p.seasonSr.apps * 0.6) && p.seasonSr.apps >= 5) return { ok: false, text: `Manager ${S.mgr.name}: "You are part of my plans. You are staying."` };
   const offers = loanOffers(S);
   if (!offers.length) return { ok: false, text: 'No clubs are interested in taking you on loan right now.' };
   S.loanOffers = offers;
@@ -424,20 +470,20 @@ export function askLoan(S) {
 
 export function loanOffers(S) {
   const ovr = overall(S.player);
-  const me = club(S);
-  let c = shuffle(leagueClubs(S.country).filter(x => x.id !== me.id && x.str >= ovr - 7 && x.str <= ovr + 1.5));
-  if (c.length < 2) c = leagueClubs(S.country).filter(x => x.id !== me.id && x.str <= ovr + 3).sort((a, b) => b.str - a.str).slice(0, 6);
-  return c.slice(0, 3).sort((a, b) => a.level - b.level || b.str - a.str).map(x => x.id);
+  const all = nationalClubs(S, S.home).filter(x => x.key !== S.clubId && !x.feeder);
+  let c = shuffle(all.filter(x => x.str >= ovr - 7 && x.str <= ovr + 1.5));
+  if (c.length < 2) c = all.filter(x => x.str <= ovr + 3).sort((a, b) => b.str - a.str).slice(0, 6);
+  return c.slice(0, 3).sort((a, b) => a.level - b.level || b.str - a.str).map(x => x.key);
 }
 
-// Start a loan now (mid-season) or from next season (summer).
 export function takeLoan(S, clubId, { now }) {
   S.loanOffers = null;
-  const L = { clubId, mgr: randomName(S.country.code).last, opinion: 55, srival: null, rsum: 0, apps: 0 };
+  const L = { clubId, mgr: randomName(S.home).last, opinion: 55, srival: null };
   if (now) {
     L.srival = newSeniorRival(S, clubId);
     S.loan = L;
-    S.queue = []; S.pending = null;
+    S.pending = null; S.hold = null;
+    S.youth = null;
     addLog(S, `You join ${clubName(S, clubId)} on loan until the end of the season.`);
   } else {
     S.nextLoan = L;
@@ -445,13 +491,12 @@ export function takeLoan(S, clubId, { now }) {
   }
 }
 
-// The summer: the club may want you to go out on loan for a season.
 export function summerLoan(S) {
   const p = S.player;
   if (S.nextContract && S.nextContract.clubId !== S.clubId) return false;
   if (!['pro', 'scholar'].includes(S.status) || p.age < 17) return false;
   const regular = p.seasonSr.starts >= 12;
-  const gap = overall(p) - S.strOf[S.clubId];
+  const gap = overall(p) - strOf(S, S.clubId);
   if (regular || gap > -2) return false;
   if (p.age < 18 && gap < -12) return false;
   const offers = loanOffers(S);
@@ -467,16 +512,24 @@ function statsOut(s) {
   return { apps: s.apps, starts: s.starts, g: s.g, ast: s.ast, xg: Math.round(s.xg * 10) / 10, xa: Math.round(s.xa * 10) / 10, avg: s.apps ? Math.round(s.rsum / s.apps * 100) / 100 : null, cs: s.cs };
 }
 
+// The finished season of a club, from its history in the world.
+function finishOf(S, key) {
+  const c = clubOf(S, key);
+  if (!c || !c.hist || !c.hist.length) return null;
+  const last = c.hist[c.hist.length - 1];
+  return last && last.s === S.label ? last : null;
+}
+
 export function seasonReview(S) {
   const p = S.player;
   const ovr = overall(p);
   const sc = seniorClub(S) || S.clubId;
-  const G = groupOf(S, sc);
+  const f = finishOf(S, sc);
+  const yt = youthTable(S);
   return {
-    year: S.year, label: seasonLabel(S.country, S.year), club: clubName(S, S.clubId), age: p.age,
-    youth: S.league ? { league: S.league.name, pos: table(S).findIndex(r => r.id === S.clubId) + 1, ...statsOut(p.season) } : null,
-    senior: { club: clubName(S, sc), loan: !!S.loan, league: G ? groupName(S, G) : '', pos: G ? seniorTable(S, G).findIndex(r => r.id === sc) + 1 : 0, ...statsOut(p.seasonSr) },
-    // Kept for the career table.
+    year: S.year, label: S.label, club: clubName(S, S.clubId), age: p.age,
+    youth: S.youth ? { league: S.youth.name, pos: yt.findIndex(r => r.id === S.clubId) + 1, ...statsOut(p.season) } : null,
+    senior: { club: clubName(S, sc), loan: !!S.loan, league: f ? f.div : '', pos: f ? f.pos : 0, note: f ? f.note : '', ...statsOut(p.seasonSr) },
     apps: p.season.apps, g: p.season.g, ast: p.season.ast, avg: statsOut(p.season).avg,
     srApps: p.seasonSr.apps, srG: p.seasonSr.g, srAst: p.seasonSr.ast, srAvg: statsOut(p.seasonSr).avg, srClub: clubName(S, sc),
     ovrFrom: p.seasonStartOvr, ovrTo: ovr, opinion: S.ft || S.loan ? S.mgr.opinion : p.opinion,
@@ -491,43 +544,34 @@ export function verdict(r) {
   return parts.join(' ');
 }
 
+// Into the next season, once the summer's business is done.
 export function nextSeason(S) {
   const r = seasonReview(S);
   S.history.push(r);
   S.player.career.push(r);
   const p = S.player;
   const from = clubName(S, S.clubId);
-  // Back from loan: how you did there shapes what your own manager thinks.
+  const prevHome = S.home;
   if (S.loan) {
     const avg = p.seasonSr.apps ? p.seasonSr.rsum / p.seasonSr.apps : 6;
     S.mgr.opinion = clamp(S.mgr.opinion + clamp((avg - 6.5) * 10, -8, 15) + Math.min(6, p.seasonSr.apps / 5), 0, 100);
     addLog(S, `Back from your loan at ${clubName(S, S.loan.clubId)}.`);
     S.loan = null;
   }
-  const news = rollover(S, seniorClub(S) || S.clubId, id => clubName(S, id));
-  news.forEach(t => addLog(S, t));
-  const prevEnd = S.weeks[S.weeks.length - 1].date;
-  const prevCode = S.country.code;
-  if (S.nextCountry) { S.country = S.nextCountry; S.nextCountry = null; }
   const moved = applyContract(S);
-  // A club that paid a fee wants you in the first team.
+  S.home = homeOf(parseKey(S.clubId)[0]);
   if (moved) { S.ft = !!(S.contract && S.contract.type === 'pro' && p.age >= 18); S.mgr = newManager(S); S.srival = null; S.rival = null; }
-  const settle = S.country.code !== prevCode ? settleIn(S, prevCode) : null;
+  const settle = S.home !== prevHome ? settleIn(S, prevHome) : null;
   if (S.nextLoan && !moved) { S.loan = { ...S.nextLoan }; addLog(S, `You join ${clubName(S, S.loan.clubId)} on loan for the season.`); }
   S.nextLoan = null;
-  // A summer's rest.
   p.cond = 100; p.inj = Math.max(0, p.inj - 8);
-  p.age++;
   if (S.rival) S.rival.age++;
   if (S.srival) S.srival.age++;
-  S.year++;
-  S.seasonOver = false;
-  // A new country may run on a different calendar: the next season starts after this one ended.
-  while (seasonDates(S.country, S.year).start <= prevEnd) S.year++;
   startSeason(S);
-  if (settle) addLog(S, settle);
   if (S.loan) S.loan.srival = newSeniorRival(S, S.loan.clubId);
-  if (moved) addLog(S, `You leave ${from} and join ${clubName(S, S.clubId)}${S.country.code !== prevCode ? ` in ${S.country.name}` : ''}.`);
-  addLog(S, `A new season begins. You are now ${p.age}.`);
-  return news;
+  if (settle) addLog(S, settle);
+  if (moved) addLog(S, `You leave ${from} and join ${clubName(S, S.clubId)}${S.home !== prevHome ? ` in ${CFG[S.home].name}` : ''}.`);
+  addLog(S, `A new season begins. You are ${p.age}.`);
+  const fin = r.senior;
+  return fin && fin.note ? [`${fin.club}: ${fin.note}, ${fin.league}.`] : [];
 }

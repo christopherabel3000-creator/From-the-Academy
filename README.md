@@ -18,8 +18,10 @@ See [DESIGN.md](DESIGN.md) for the full design.
 - Release and trials: five clubs invite you, three trial matches played as key moments, an offer or not after each. No offers: amateur terms (at 16) or a one-year deal (later) at a club at the bottom, with another look next summer.
 - Contracts with weekly wages in the country's currency, savings, contract renewals when a professional contract runs out, and moves between clubs at the start of a season.
 - Under-21 league from age 18 to 21.
-- The full league world of your country: every level and its real groups, conferences and divisions, played on the country's real calendar (August to May, or calendar-year leagues such as Brazil's), with tables, promotion and relegation, a play-off place where the level has play-offs, closed leagues (no promotion or relegation) where they are closed, and regional feeder leagues below the last level. The Tables page shows them all.
-- In closed leagues with divisions (the North American top league), every club plays every other once and its own division once more.
+- The football world runs on the Ninety Minutes engines (lite.js, continental.js and their helpers, copied into js/shared): every country's leagues in their real formats and calendars, all play-offs (including the North American league's 34-game Division Series format and 16-team play-offs, split seasons, Apertura and Clausura, relegation play-offs and play-outs), every domestic cup, the feeder leagues, B teams, and every continental club competition (the US Open Cup, the Leagues Cup, the Canadian Championship, the Champions Cup, the European cups, the Libertadores, the Asian and African cups, the Club World Cup). England is added to that engine (js/shared/data/england-lite.js) with its real play-off formats (including the six-team Second Division play-offs) and its three cups.
+- Your club's matches in every competition are held back and played as key moments when you are picked; your result goes back into the world, which adds extra time and penalties when a knockout needs them.
+- League salary rules: the North American league's senior minimum for first-team contracts, North American salaries shown by the year, and unpaid academy places there.
+- Saves are kept in IndexedDB (a career holds the whole world). Careers from earlier versions carry on in a new world with the player's skills, contract, money, agent and history.
 - The first team: the manager calls you up when you are close to the first team's level (sooner the older you are), picks you to start, puts you on the bench or leaves you out against your first-team rival, and you drop down to the youth side when you are not in the matchday squad. Midweek rounds when a league has more rounds than weekends. A first-team debut.
 - The manager's opinion: training, video study and first-team performances.
 - Loans: ask in the mid-season window (refused if you are a regular), a summer season-long loan suggested by the club, three offers from clubs where you would play, and the loan's effect on your manager when you return.
@@ -27,7 +29,7 @@ See [DESIGN.md](DESIGN.md) for the full design.
 - Contracts with wages that follow your ability and what the club can pay, length, signing bonus, release clause and a promised role; talks where every request makes the next harder, other clubs walk away when their patience runs out, and your own club gives its final word.
 - Market value from ability, age and contract length. Transfer windows mid-season (moves at home, straight away) and in the summer (at home and abroad, from the next season). Bids, your club's answer (release clauses, transfer requests, broken promises and a contract running down all make selling likelier), then personal terms.
 - Asking for a new contract, transfer requests, promises checked at the end of each season, and settling in when you move to a country with another language.
-- Real names now follow groups and divisions (in closed leagues, real clubs go to their own towns) and the feeder clubs.
+- Real names follow levels, groups and divisions (in closed leagues, real clubs go to their own towns), the feeder clubs, league, cup and continental competition names.
 - Real names: load the Ninety Minutes real names list (`names/real-names.txt`) from the Menu or when starting a career.
 - Autosave, three save slots, and save copy and paste.
 

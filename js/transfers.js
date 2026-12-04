@@ -1,23 +1,22 @@
 // Agents, transfer windows, bids, moves at home and abroad, transfer requests, new contracts and promises.
 import { rand, randInt, pick, chance, normal, shuffle } from './shared/rng.js';
 import { overall } from './player.js';
-import { allClubs, leagueClubs, buildCountry, applyNames, parseNames, randomName, ACADEMY_COUNTRIES } from './world.js';
-import { makeOffer, playerValue, money, marketWage } from './path.js';
-import { COUNTRIES } from './shared/data/countries.js';
-import { ENGLAND } from './shared/data/england.js';
+import { clubView, nationalClubs, randomName, PLAY_COUNTRIES, CFG, parseKey, homeOf, L as liteOf } from './game.js';
+import { makeOffer, playerValue, money, marketWage, wageText, minWage } from './path.js';
 import { langGroup } from './shared/data/names2.js';
-import { seasonLabel } from './senior.js';
+import { seasonLabel } from './shared/world.js';
+const labelOf = (S, y) => (CFG[S.home].calYear ? String(y) : seasonLabel(y));
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const clubById = (S, id) => allClubs(S.country).find(c => c.id === id);
-const TOP = Object.fromEntries([['ENG', ENGLAND.tiers[0].quality], ...COUNTRIES.map(c => [c.code, c.tiers[0].quality])]);
+const clubById = (S, id) => clubView(S, id);
+const TOP = Object.fromEntries(Object.values(CFG).map(c => [c.code, c.tiers[0].quality]));
 
 // ---------- Agents ----------
 
 export function agentList(S) {
   if (S.agentList && S.agentList.year === S.year) return S.agentList.list;
   const list = [1, 2, 3, 4, 5].map(stars => {
-    const nm = randomName(S.country.code);
+    const nm = randomName(S.home);
     return { name: `${nm.first} ${nm.last}`, stars, fee: [3, 5, 7, 9, 10][stars - 1] };
   }).filter(a => a.stars <= 2 + Math.floor((overall(S.player) - 40) / 10) || a.stars <= 2);
   S.agentList = { year: S.year, list };
@@ -55,22 +54,17 @@ function interest(S) {
 function domesticBuyers(S) {
   const ovr = overall(S.player);
   const me = clubById(S, S.clubId);
-  return shuffle(leagueClubs(S.country).filter(c => c.id !== me.id && c.str >= Math.max(me.str - 2, ovr - 7) && c.str <= ovr + 4));
+  return shuffle(nationalClubs(S, S.home).filter(c => !c.feeder && c.id !== me.id && c.str >= Math.max(me.str - 2, ovr - 7) && c.str <= ovr + 4));
 }
 
-// Abroad: up to two countries whose top level suits you, built when the window opens.
+// Abroad: clubs in up to two countries whose top level suits you.
 function foreignBuyers(S) {
   const ovr = overall(S.player);
-  const codes = shuffle(ACADEMY_COUNTRIES.map(c => c.code).filter(c => c !== S.country.code && TOP[c] >= ovr - 6 && TOP[c] <= ovr + 12));
+  const me = clubById(S, S.clubId);
+  const codes = shuffle(PLAY_COUNTRIES.map(c => c.code).filter(c => c !== S.home && TOP[c] >= ovr - 6 && TOP[c] <= ovr + 12));
   const out = [];
-  S.foreign = {};
-  const parsed = S.namesText ? parseNames(S.namesText) : null;
   for (const code of codes.slice(0, 2)) {
-    const country = buildCountry(code);
-    if (parsed) applyNames(country, parsed);
-    S.foreign[code] = country;
-    const me = clubById(S, S.clubId);
-    leagueClubs(country).filter(c => c.str >= Math.max(me.str - 2, ovr - 7) && c.str <= ovr + 4).forEach(c => out.push({ c, code }));
+    nationalClubs(S, code).filter(c => !c.feeder && c.str >= Math.max(me.str - 2, ovr - 7) && c.str <= ovr + 4).forEach(c => out.push({ c, code }));
   }
   return shuffle(out);
 }
@@ -88,7 +82,7 @@ export function openWindow(S, summer) {
   if (!n) return news;
   const dom = domesticBuyers(S);
   const abroad = summer ? foreignBuyers(S) : [];
-  const pool = [...dom.slice(0, 6).map(c => ({ c, code: S.country.code })), ...abroad.slice(0, 4)];
+  const pool = [...dom.slice(0, 6).map(c => ({ c, code: S.home })), ...abroad.slice(0, 4)];
   for (const { c, code } of shuffle(pool).slice(0, n)) news.push(bid(S, c, code, summer));
   return news;
 }
@@ -106,11 +100,11 @@ function bid(S, c, code, summer) {
   if (yearsLeft(S) <= 1) need -= 0.25;
   const clause = S.contract.clause && fee >= S.contract.clause;
   const accepted = clause || fee >= value * need;
-  const abroad = code !== S.country.code;
-  const country = abroad ? S.foreign[code] : S.country;
+  const abroad = homeOf(code) !== S.home;
+  const country = { name: CFG[homeOf(code)].name };
   const st = (overall(p) - c.str) + (S.agent ? S.agent.stars * 0.5 : 0) + 2;
   const offer = accepted ? makeOffer(S, c, 'pro', st, { fee, abroad, code, abroadName: abroad ? country.name : '', clubName: c.name, summer }) : null;
-  if (offer && abroad) offer.wage = Math.round(marketWage(c, overall(p), p.age + 1) * (1 + 0.04 * (S.agent ? S.agent.stars : 0)) / 10) * 10;
+  if (offer && abroad) offer.wage = Math.round(marketWage(c, overall(p), p.age + 1, S.year + 1) * (1 + 0.04 * (S.agent ? S.agent.stars : 0)) / 10) * 10;
   const b = { clubId: c.id, code, clubName: c.name, abroadName: abroad ? country.name : '', fee, accepted, offer };
   S.bids.push(b);
   const where = abroad ? `${c.name} (${country.name})` : c.name;
@@ -127,7 +121,7 @@ export function shopAround(S, summer) {
   const before = (S.bids || []).length;
   const pool = shuffle(domesticBuyers(S)).filter(c => !(S.bids || []).some(b => b.clubId === c.id)).slice(0, 4);
   const lines = [];
-  for (const c of pool) if (chance(0.25 + S.agent.stars * 0.1)) lines.push(bid(S, c, S.country.code, summer));
+  for (const c of pool) if (chance(0.25 + S.agent.stars * 0.1)) lines.push(bid(S, c, S.home, summer));
   S.shop = false;
   return lines.length ? `${S.agent.name} found interest. ${lines.join(' ')}` : `${S.agent.name} could not find a club willing to bid right now.`;
 }
@@ -151,10 +145,11 @@ export function acceptMove(S, b) {
   S.request = false; S.broken = false;
   S.player.money = (S.player.money || 0) + (o.bonus || 0);
   if (o.summer) {
-    S.nextContract = { ...o, start: S.year + 1, end: S.year + o.years };
-    if (o.abroad) { S.nextCountry = S.foreign[o.code]; }
-    S.foreign = null;
-    return `You agree to join ${o.clubName}${o.abroad ? ` in ${o.abroadName}` : ''} for next season, for a fee of ${money(S, o.fee)}.`;
+    // A move abroad runs on the new country's seasons.
+    const BL = liteOf(S, parseKey(o.clubId)[0]);
+    S.nextContract = o.abroad ? { ...o, start: BL.season, end: BL.season + o.years - 1 } : { ...o, start: S.year + 1, end: S.year + o.years };
+    
+        return `You agree to join ${o.clubName}${o.abroad ? ` in ${o.abroadName}` : ''} for next season, for a fee of ${money(S, o.fee)}.`;
   }
   // Mid-season, at home: you move now.
   const from = clubById(S, S.clubId).name;
@@ -172,7 +167,7 @@ export function askNewContract(S) {
   S.askedContract = S.year;
   const p = S.player;
   const me = clubById(S, S.clubId);
-  const worth = marketWage(me, overall(p), p.age);
+  const worth = marketWage(me, overall(p), p.age, S.year);
   const op = S.ft ? S.mgr.opinion : p.opinion;
   if (!S.contract || S.contract.type !== 'pro') return { text: 'You are not on a professional contract.' };
   if (worth < S.contract.wage * 1.15 || op < 50) {
@@ -188,7 +183,7 @@ export function askNewContract(S) {
 export function signRenewal(S, o) {
   S.player.money = (S.player.money || 0) + (o.bonus || 0);
   S.contract = { type: 'pro', clubId: S.clubId, wage: o.wage, start: S.year, end: S.year + o.years - 1, promise: o.promise || null, clause: o.clause || null };
-  return `You sign a new contract: ${money(S, o.wage)} a week to the end of the ${seasonLabel(S.country, S.contract.end)} season.`;
+  return `You sign a new contract: ${wageText(S, o.wage)} to the end of the ${labelOf(S, S.contract.end)} season.`;
 }
 
 // Promises: checked at the end of the season against your first-team starts.
@@ -208,7 +203,7 @@ export function checkPromise(S) {
 // Moving abroad: a new language takes time.
 export function settleIn(S, prevCode) {
   const p = S.player;
-  if (langGroup(prevCode) === langGroup(S.country.code)) { S.settle = 0; return null; }
+  if (langGroup(prevCode) === langGroup(S.home)) { S.settle = 0; return null; }
   S.settle = 16;
   return `A new country and a new language. It will take a few months to settle in.`;
 }

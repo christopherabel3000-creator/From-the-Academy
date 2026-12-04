@@ -1,10 +1,12 @@
 // From the Academy: screens and flow.
 import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
-import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames, applyNames, buildCountry } from './world.js';
+import { NATIONS, NATION, PLAY_COUNTRIES, hasLeagues, randomName, clubView, levelName, levelList, nationalClubs, divisionsOf, tableRows, knockoutsOf, contSummary, clubFixtures, bind, CFG, parseKey, ckey } from './game.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
-import { moveNow, newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club, upgradeSave, seniorClub, groupOf, seniorTable, loanWindowOpen, askLoan, takeLoan, summerLoan, seasonLabel, clubById } from './career.js';
-import { clubSchedule, groupName } from './senior.js';
+import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickOff, afterMatch, knockoutNote, seasonReview, verdict, nextSeason, youthTable, clubName, dateText, seniorClub, loanWindowOpen, askLoan, takeLoan, summerLoan, quietUntil, skipToPreseason, age as ageOf } from './career.js';
+import { parseNames, applyRealNames, applyLabels } from './names.js';
+import { convertOldSave } from './convert.js';
+import * as store from './storage.js';
 import { runToNext, choose, scoreLine } from './match.js';
 import { migrate, summer, negotiate, sign, declineAll, trialMatch, fallback, offerText, contractText, money, PROMISES } from './path.js';
 import { agentList, hireAgent, fireAgent, agentText, myValue, yearsLeft, openWindow, shopAround, setRequest, acceptMove, askNewContract, signRenewal, checkPromise } from './transfers.js';
@@ -23,25 +25,27 @@ function on(id, fn) { const el = document.getElementById(id); if (el) el.addEven
 
 // ---------- Saving ----------
 
-const AUTO = 'fta-auto', SLOT = n => `fta-slot-${n}`, NAMES_KEY = 'fta-names', SOUND_KEY = 'fta-sound';
-function store(key, val) { try { localStorage.setItem(key, val); return true; } catch { return false; } }
+const NAMES_KEY = 'fta-names', SOUND_KEY = 'fta-sound';
+function setKey(key, val) { try { localStorage.setItem(key, val); return true; } catch { return false; } }
 function fetchKey(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function meta() { return { name: `${S.player.first} ${S.player.last}`, age: S.player.age, club: clubName(S, S.clubId), date: dateText(S.world.date) }; }
 function serialise() { S.rng = rngState(); return JSON.stringify(S); }
-function autosave() { if (S && !S.match) store(AUTO, serialise()); }
+let saving = Promise.resolve();
+function autosave() { if (S && !S.match) { const text = serialise(), m = meta(); saving = saving.then(() => store.save('auto', text, m)).catch(() => say('The game could not be saved on this device.')); } }
 function loadFrom(text) {
-  const data = JSON.parse(text);
-  if (!data || data.v !== 1 || !data.player) throw new Error('Not a From the Academy save.');
-  S = data;
+  const data = typeof text === 'string' ? JSON.parse(text) : text;
+  if (!data || !data.player) throw new Error('Not a From the Academy save.');
+  if (data.v !== 3) {
+    // A save from before the real world: the player carries on in a new world.
+    S = convertOldSave(data);
+  } else S = data;
+  bind(S);
   seedRng(S.rng || 1);
-  upgradeSave(S);
+  applyLabels(S.world, S.namesText ? parseNames(S.namesText) : null);
   migrate(S);
   page = 'week'; weekReport = null;
 }
-function slotLabel(n) {
-  const t = fetchKey(SLOT(n));
-  if (!t) return `Slot ${n}: empty`;
-  try { const d = JSON.parse(t); return `Slot ${n}: ${d.player.first} ${d.player.last}, age ${d.player.age}, ${dateText(d.weeks[Math.min(d.week, d.weeks.length - 1)].date)}`; } catch { return `Slot ${n}: unreadable`; }
-}
+const metaText = m => `${m.name}, ${m.age}, ${m.club}, ${m.date}`;
 
 // ---------- Navigation ----------
 
@@ -56,7 +60,6 @@ function showNav(show) {
 function render() {
   if (!S) return title();
   if (S.match) { showNav(false); return matchScreen(); }
-  if (!S.clubChosen) { showNav(false); clubPickScreen(); return focusHeading(); }
   if (talks) { showNav(false); talksScreen(); return focusHeading(); }
   if (S.phase === 'window') { showNav(false); windowScreen(); return focusHeading(); }
   if (S.phase === 'decision') { showNav(false); decisionScreen(); return focusHeading(); }
@@ -69,26 +72,29 @@ function render() {
 
 // ---------- Title ----------
 
-function title() {
+async function title() {
   showNav(false);
-  const auto = fetchKey(AUTO);
-  let cont = '';
-  if (auto) { try { const d = JSON.parse(auto); cont = `<button id="cont">Continue: ${esc(d.player.first)} ${esc(d.player.last)}, age ${d.player.age}</button>`; } catch { /* ignore */ } }
+  main.innerHTML = '<h2>One player. One career.</h2><p>Loading.</p>';
+  const metas = await store.metas();
+  // Saves from before the move to IndexedDB are still in this browser's local storage.
+  const oldAuto = fetchKey('fta-auto');
+  const cont = metas.auto ? `<button id="cont">Continue: ${esc(metaText(metas.auto))}</button>` : oldAuto ? '<button id="contold">Continue your career (moves your player into the new world of leagues and cups)</button>' : '';
   main.innerHTML = `<h2>One player. One career.</h2>
   <p>Start as a fifteen-year-old in an academy and fight your way into the game.</p>
   <div class="actions">${cont}<button id="new">New career</button></div>
   <h3>Load a saved career</h3>
-  <div class="actions">${[1, 2, 3].map(n => `<button data-slot="${n}" ${fetchKey(SLOT(n)) ? '' : 'disabled'}>${esc(slotLabel(n))}</button>`).join('')}</div>
+  <div class="actions">${[1, 2, 3].map(n => `<button data-slot="${n}" ${metas[`slot${n}`] ? '' : 'disabled'}>Slot ${n}: ${metas[`slot${n}`] ? esc(metaText(metas[`slot${n}`])) : 'empty'}</button>`).join('')}</div>
   <div class="actions"><button id="how">How to play</button><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button></div>`;
-  on('cont', () => { loadFrom(auto); render(); });
+  on('cont', async () => { main.innerHTML = '<h2>Loading</h2>'; focusHeading(); loadFrom(await store.load('auto')); render(); });
+  on('contold', () => { main.innerHTML = '<h2>Building the new world</h2><p>This takes a moment.</p>'; focusHeading(); setTimeout(() => { loadFrom(oldAuto); setKey('fta-auto-old', oldAuto); try { localStorage.removeItem('fta-auto'); } catch { /* ignore */ } autosave(); render(); }, 30); });
   on('new', createScreen);
   on('how', howScreen);
-  on('snd', () => { toggleSound(); title(); focusHeading(); });
-  main.querySelectorAll('[data-slot]').forEach(b => b.addEventListener('click', () => { loadFrom(fetchKey(SLOT(b.dataset.slot))); render(); }));
+  on('snd', () => { toggleSound(); title(); });
+  main.querySelectorAll('[data-slot]').forEach(b => b.addEventListener('click', async () => { loadFrom(await store.load(`slot${b.dataset.slot}`)); render(); }));
   focusHeading();
 }
 
-function toggleSound() { setSound(!soundOn()); store(SOUND_KEY, soundOn() ? 'on' : 'off'); }
+function toggleSound() { setSound(!soundOn()); setKey(SOUND_KEY, soundOn() ? 'on' : 'off'); }
 
 function howScreen() {
   main.innerHTML = `<h2>How to play</h2>
@@ -104,7 +110,9 @@ function howScreen() {
   <p>At the end of your first season the academy decides whether to offer you a two-year scholarship. In February of your second scholarship year comes decision day: a professional contract, or release in the summer. Other clubs that have been watching can make offers too. You can ask for a better professional offer once; the club may improve it or hold firm.</p>
   <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
   <h3>The first team</h3>
-  <p>Your club's first team plays in the real league system of your country, on its real calendar, against every other club, with promotion and relegation (and play-offs where the level has them). When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every league.</p>
+  <p>The whole football world is simulated with the Ninety Minutes engine: every country's leagues in their real formats and calendars (play-offs, split seasons, Apertura and Clausura, closed leagues, promotion and relegation play-offs), every domestic cup, and every continental club competition (the US Open Cup, the Leagues Cup and the Champions Cup in North America, the European cups, the Libertadores and the rest). Every match your club plays, in any competition, is played as key moments when you are picked; extra time and penalties follow when a knockout needs them.</p>
+  <p>Your club's first team plays in that world. When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every country's leagues, play-offs, cups and continental competitions. In a long break (the summer, a winter break) you can rest until shortly before your next match.</p>
+  <p>League salary rules apply: in the North American league a first-team contract is never below the league's senior minimum, and salaries there are shown by the year. Academy players in North America are not paid.</p>
   <h3>Loans</h3>
   <p>In the mid-season window you can ask to go out on loan to finish the season with another club. A manager who sees you as a regular will say no. In the summer the club may suggest a season-long loan. Playing well on loan raises your own manager's opinion of you when you return.</p>
   <h3>Agents, contracts and transfers</h3>
@@ -130,7 +138,7 @@ function createScreen() {
   <label for="last">Last name</label><input type="text" id="last" value="${esc(nm.last)}" autocomplete="off" required>
   <div class="actions"><button type="button" id="rnd">Random name for my nationality</button></div>
   <label for="nat">Nationality</label><select id="nat">${nations.map(n => `<option value="${n.code}" ${n.code === 'ENG' ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select>
-  <label for="country">Academy country</label><select id="country">${ACADEMY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code === 'ENG' ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+  <label for="country">Academy country</label><select id="country">${PLAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code === 'ENG' ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <label for="pos">Position</label><select id="pos">${POS_ORDER.map(k => `<option value="${k}" ${k === 'ST' ? 'selected' : ''}>${POSITIONS[k].name}</option>`).join('')}</select>
   <label for="foot">Preferred foot</label><select id="foot"><option value="R">Right</option><option value="L">Left</option><option value="B">Both</option></select>
   <fieldset><legend>Starting background</legend>
@@ -151,12 +159,13 @@ function createScreen() {
   let parsedNames = names ? parseNames(names) : null;
   const useNames = () => { const u = document.getElementById('usenames'); return !!(u && u.checked); };
   // The country is built here so you can see and choose its clubs.
-  const buildWorld = () => { seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0); world = buildCountry(country.value); fillClubs(); };
+  // The world is built here so you can see and choose your country's clubs.
+  const buildWorld = () => { clubSel.innerHTML = '<option value="">Building the world</option>'; world = prepareWorld(country.value); fillClubs(); };
   const fillClubs = () => {
-    applyNames(world, useNames() ? parsedNames : null);
+    applyRealNames(world, useNames() ? parsedNames : null);
     const bg = main.querySelector('input[name=bg]:checked').value;
     const keep = clubSel.value;
-    clubSel.innerHTML = `<option value="">Pick one for me</option>` + clubChoices(world, bg).map(L => `<optgroup label="${esc(L.name)}">${L.clubs.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+    clubSel.innerHTML = `<option value="">Pick one for me</option>` + clubChoices(world, country.value, bg).map(L => `<optgroup label="${esc(L.name)}">${L.clubs.map(c => `<option value="${c.key}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
     if ([...clubSel.options].some(o => o.value === keep)) clubSel.value = keep;
   };
   nat.addEventListener('change', () => { if (hasLeagues(nat.value) && country.value !== nat.value) { country.value = nat.value; buildWorld(); } });
@@ -168,7 +177,7 @@ function createScreen() {
     const parsed = parseNames(text);
     if (!Object.keys(parsed).length) { say('No names found in that list.'); return; }
     names = text; parsedNames = parsed;
-    store(NAMES_KEY, text);
+    setKey(NAMES_KEY, text);
     document.getElementById('namesbox').innerHTML = '<label class="radio"><input type="checkbox" id="usenames" checked>Use the real names list you loaded</label>';
     hookNames();
     fillClubs();
@@ -188,30 +197,12 @@ function createScreen() {
     const last = document.getElementById('last').value.trim() || nm.last;
     const bg = main.querySelector('input[name=bg]:checked').value;
     const use = document.getElementById('usenames');
-    S = newCareer({ first, last, nat: nat.value, country: country.value, pos: document.getElementById('pos').value, foot: document.getElementById('foot').value, bg, namesText: use && use.checked ? names : '', world, clubId: clubSel.value });
+    S = newCareer({ first, last, nat: nat.value, country: country.value, pos: document.getElementById('pos').value, foot: document.getElementById('foot').value, bg, namesText: use && use.checked ? names : '', namesApplied: true, world, clubId: clubSel.value });
     page = 'week'; weekReport = null;
     autosave();
     render();
   });
   focusHeading();
-}
-
-// ---------- Choosing a club in a career started before clubs could be chosen ----------
-
-function clubPickScreen() {
-  const cur = club(S);
-  const bg = S.player.bg;
-  main.innerHTML = `<h2>Choose your academy club</h2>
-  <p>You can now choose your club. You are at ${esc(cur.name)}. If you move, this season starts again from August at your new club; your skills stay as they are.</p>
-  <label for="club">Academy club</label><select id="club"><option value="">Stay at ${esc(cur.name)}</option>${clubChoices(S.country, bg).map(L => `<optgroup label="${esc(L.name)}">${L.clubs.filter(c => c.id !== cur.id).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select>
-  <div class="actions"><button id="pick">Confirm</button></div>`;
-  on('pick', () => {
-    const moved = changeClub(S, document.getElementById('club').value);
-    weekReport = null; page = 'week';
-    autosave();
-    render();
-    say(moved ? `You join ${club(S).name}.` : `You stay at ${cur.name}.`);
-  });
 }
 
 // ---------- This week ----------
@@ -223,49 +214,65 @@ const word = {
   edu: v => v >= 75 ? 'excellent' : v >= 55 ? 'on track' : v >= 35 ? 'slipping' : 'poor',
 };
 
-function fixtureText(f, us = S.clubId) {
-  const home = f.h === us;
-  const opp = clubName(S, home ? f.a : f.h);
-  return `${opp} (${home ? 'home' : 'away'})`;
-}
-function nextSenior() {
+function nextFixtures() {
+  const out = [];
   const sc = seniorClub(S);
-  if (!sc) return null;
-  const n = clubSchedule(S, sc).find(x => x.week >= S.week && x.g.hs === null);
-  return n ? `${clubName(S, sc)} next play ${fixtureText(n.g, sc)}, ${dateText(S.weeks[n.week].date)}.` : null;
-}
-function nextYouth() {
-  if (!S.league) return null;
-  for (let i = S.week; i < S.weeks.length; i++) { const f = myFixture(S, i); if (f && f.hs === null) return `Youth side next: ${fixtureText(f)}, ${dateText(S.weeks[i].date)}.`; }
-  return null;
+  if (sc) {
+    const n = clubFixtures(S, sc).find(f => f.d > S.world.date && !f.score && !f.text);
+    if (n) out.push(`${clubName(S, sc)} next: ${n.comp}, ${n.opp}${n.home === null ? '' : n.home ? ' at home' : ' away'}, ${dateText(n.d)}.`);
+  }
+  if (S.youth) {
+    const R = S.youth.rounds.find(r => r.day > S.world.date && r.games.some(g => (g.h === S.clubId || g.a === S.clubId) && g.hs === null));
+    if (R) { const g = R.games.find(x => x.h === S.clubId || x.a === S.clubId); out.push(`Youth side next: ${clubName(S, g.h === S.clubId ? g.a : g.h)}${g.h === S.clubId ? ' at home' : ' away'}, ${dateText(R.day)}.`); }
+  }
+  return out;
 }
 function statusLine() {
   if (S.loan) return `On loan at ${clubName(S, S.loan.clubId)}. Manager ${S.loan.mgr} ${word.opinion(S.loan.opinion)}.`;
   if (S.ft) return `In the first-team squad at ${clubName(S, S.clubId)}. Manager ${S.mgr.name} ${word.opinion(S.mgr.opinion)}.`;
   return `Youth coach ${S.coach} ${word.opinion(S.player.opinion)}.`;
 }
+const listHtml = items => `<ul>${items.map(r => `<li>${esc(r)}</li>`).join('')}</ul>`;
+
+// Play on through the week's days; stop at your next match or the end of the season.
+function advance(extra = []) {
+  const r = runWeek(S);
+  const notes = S.weekNotes.splice(0);
+  const lines = [...extra, ...notes];
+  if (lines.length) weekReport = (weekReport || '') + listHtml(lines);
+  autosave();
+  render();
+  return r;
+}
 
 function weekScreen() {
   if (S.seasonOver) return reviewScreen();
   const p = S.player;
-  const w = S.weeks[S.week];
-  let html = '';
-  if (weekReport) html += weekReport;
+  let html = weekReport || '';
   if (S.pending) {
     const P = S.pending;
-    const label = P.kind === 'senior' ? `${clubName(S, P.clubId)} first team` : `${clubName(S, P.clubId)} youth side`;
-    html += `<h2>Match day, ${esc(label)}: ${esc(fixtureText(P.fix, P.clubId))}</h2><p>${esc(P.note)}</p><div class="actions"><button id="ko">Kick off</button></div>`;
+    const where = P.home === null ? 'at a neutral ground' : P.home ? 'at home' : 'away';
+    const side = P.senior ? clubName(S, P.clubId) : `${clubName(S, P.clubId)} ${S.youth && S.youth.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}`;
+    html += `<h2>Match day, ${esc(dateText(P.day))}: ${esc(side)} against ${esc(clubName(S, P.oppId))}, ${where}</h2><p>${esc(P.label)}. ${esc(P.note)}</p><div class="actions"><button id="ko">Kick off</button></div>`;
     main.innerHTML = html;
     on('ko', () => { weekReport = null; kickOff(S); startMatch(); });
+    return;
+  }
+  if (S.weekEnd && S.world.date < S.weekEnd) {
+    html += `<div class="actions"><button id="goon">Continue the week</button></div>`;
+    main.innerHTML = html;
+    on('goon', () => { weekReport = null; advance(); });
     return;
   }
   const opt = (obj, sel, filter = () => true) => Object.entries(obj).filter(([k, v]) => filter(k, v)).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v.name}</option>`).join('');
   const gk = p.pos === 'GK';
   const focus = !gk && S.plan.focus === 'goalkeeping' ? 'position' : S.plan.focus;
-  html += `<h2>Week of ${dateText(w.date)}</h2>
-  <p>${[nextSenior(), nextYouth()].filter(Boolean).map(esc).join(' ') || 'No more matches this season.'}</p>
+  const quiet = quietUntil(S);
+  html += `<h2>Week of ${dateText(S.world.date + 1)}</h2>
+  <p>${nextFixtures().map(esc).join(' ') || 'No matches coming up.'}</p>
   <p>You are ${word.cond(p.cond)} and ${word.mor(p.mor)}. ${esc(statusLine())}${p.inj > 0 ? ` Injured: ${esc(p.injName)}, about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'} out.` : ''}</p>
   ${canAskLoan() ? '<div class="actions"><button type="button" id="askloan">Ask to go out on loan</button></div>' : ''}
+  ${quiet ? `<div class="actions"><button type="button" id="skip">Rest until ${esc(dateText(quiet))} (no matches before then)</button></div>` : ''}
   <form id="plan">
   ${p.inj > 0 ? '<p>Training is replaced by rehab while you are injured.</p>' : `<label for="focus">Training focus</label><select id="focus">${opt(FOCUS, focus, (k, v) => !v.gkOnly || gk)}</select>
   <label for="intensity">Training intensity</label><select id="intensity">${opt(INTENSITY, S.plan.intensity)}</select>`}
@@ -274,13 +281,14 @@ function weekScreen() {
   </form>`;
   main.innerHTML = html;
   on('askloan', () => { const r = askLoan(S); autosave(); weekReport = `<h2>Loan</h2><p>${esc(r.text)}</p>`; render(); });
+  on('skip', () => { main.innerHTML = '<h2>Resting</h2>'; focusHeading(); setTimeout(() => { skipToPreseason(S); weekReport = `<h2>Back to work</h2><p>Rested and fresh. Matches are coming up.</p>`; autosave(); render(); }, 20); });
   document.getElementById('plan').addEventListener('submit', e => {
     e.preventDefault(); unlock();
     const get = id => { const el = document.getElementById(id); return el ? el.value : S.plan[id]; };
-    const rep = playWeek(S, { focus: get('focus'), intensity: get('intensity'), free: get('free') });
-    weekReport = rep.length ? `<h2>The week</h2><ul>${rep.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : `<h2>The week</h2><p>A quiet week of training.</p>`;
-    autosave();
-    render();
+    playWeek(S, { focus: get('focus'), intensity: get('intensity'), free: get('free') });
+    weekReport = '<h2>The week</h2>';
+    const r = advance();
+    if (r === 'week' && weekReport === '<h2>The week</h2>') { weekReport += '<p>A quiet week of training.</p>'; render(); }
   });
 }
 
@@ -336,9 +344,16 @@ function matchReport() {
     focusHeading();
     return;
   }
-  weekReport = `<h2>${esc(head)}</h2>${rep.length ? `<ul>${rep.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}`;
+  weekReport = `<h2>${esc(head)}</h2>`;
   page = 'week';
+  // The world plays the rest of the day (and any extra time and penalties), then the week goes on.
+  const r = runWeek(S);
+  const ko = knockoutNote(S);
+  const lines = [...(ko ? [ko] : []), ...rep, ...S.weekNotes.splice(0)];
+  weekReport += listHtml(lines);
+  autosave();
   render();
+  void r;
 }
 
 // ---------- Season review ----------
@@ -355,7 +370,7 @@ function reviewScreen() {
   const sr = r.senior;
   main.innerHTML = `<h2>End of season ${r.label}</h2>
   ${sr.apps || seniorClub(S) ? `<h3>First team${sr.loan ? ' (on loan)' : ''}</h3>
-  <p>${esc(sr.club)} finished ${ordinal(sr.pos)} in the ${esc(sr.league)}.</p>
+  ${sr.pos ? `<p>${esc(sr.club)} finished ${ordinal(sr.pos)} in the ${esc(sr.league)}${sr.note ? `: ${esc(sr.note.toLowerCase())}` : ''}.</p>` : ''}
   <dl class="facts">${statsList(sr)}</dl>` : ''}
   ${r.youth && r.youth.apps ? `<h3>Youth side</h3><p>${esc(r.club)} finished ${ordinal(r.youth.pos)} in the ${esc(r.youth.league)}.</p><dl class="facts">${statsList(r.youth)}</dl>` : ''}
   <p>Overall rating: ${r.ovrFrom} to ${r.ovrTo}. ${esc(verdict(r))}</p>
@@ -381,11 +396,11 @@ function startNext() {
     S.summerLoanDone = true;
     if (summerLoan(S)) { autosave(); render(); return; }
   }
-  const from = club(S).name;
+  const from = clubName(S, S.clubId);
   const news = nextSeason(S);
   S.summerLoanDone = false;
   S.windowDone = false;
-  const to = club(S).name;
+  const to = clubName(S, S.clubId);
   weekReport = `<h2>A new season</h2>${news.length ? `<ul>${news.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}<p>You are ${S.player.age}. ${esc(contractText(S, S.contract))}.${from !== to ? ` A fresh start at ${esc(to)}.` : ''}${S.loan ? ` This season you are on loan at ${esc(clubName(S, S.loan.clubId))}.` : ''}${S.ft && !S.loan ? ' You are in the first-team squad.' : ''}</p>`;
   summerNote = '';
   autosave();
@@ -499,7 +514,7 @@ function canAskLoan() {
 function loanScreen() {
   const summerTime = S.phase === 'loan';
   const offers = S.loanOffers || [];
-  const lvl = id => { const G = groupOf(S, id); return G ? groupName(S, G) : ''; };
+  const lvl = id => levelName(S, id);
   main.innerHTML = `<h2>${summerTime ? 'A loan for next season' : 'Loan offers'}</h2>
   <p>${summerTime ? `Manager ${esc(S.mgr.name)} thinks a season of regular first-team football elsewhere would do you good.` : 'Pick a club to finish the season with, or stay where you are.'}</p>
   <ul class="plain">${offers.map(id => `<li><button data-loan="${id}">${esc(clubName(S, id))} (${esc(lvl(id))})</button></li>`).join('')}</ul>
@@ -537,7 +552,7 @@ function decisionScreen() {
     addLogText(`Signed: ${t}.`);
     summerNote = '';
     afterBusiness();
-    say(`Signed with ${club(S) && o.clubId === S.clubId ? club(S).name : t.split(':')[0]}.`);
+    say(`Signed with ${o.clubId === S.clubId ? clubName(S, S.clubId) : t.split(':')[0]}.`);
   }));
   main.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', () => {
     const o = offers[+b.dataset.ask];
@@ -551,7 +566,7 @@ function decisionScreen() {
     afterBusiness();
   });
 }
-function addLogText(t) { S.log.unshift({ d: S.weeks[Math.min(S.week, S.weeks.length - 1)].date, t }); }
+function addLogText(t) { S.log.unshift({ d: S.world.date, t }); }
 
 // ---------- Trials ----------
 
@@ -577,7 +592,7 @@ function trialsScreen() {
   main.innerHTML = `<h2>Trials</h2>
   ${summerNote ? `<p>${esc(summerNote)}</p>` : ''}
   <p>You are looking for ${what}. You have time for ${T.left} more ${T.left === 1 ? 'trial' : 'trials'}. Each trial is one match.</p>
-  <ul class="plain">${left.map(id => `<li><button data-trial="${id}">Trial at ${esc(name(id))} (${esc(S.country.levels[allLevel(id)].name)})</button></li>`).join('')}</ul>`;
+  <ul class="plain">${left.map(id => `<li><button data-trial="${id}">Trial at ${esc(name(id))} (${esc(levelName(S, id))})</button></li>`).join('')}</ul>`;
   main.querySelectorAll('[data-trial]').forEach(b => b.addEventListener('click', () => {
     unlock();
     summerNote = '';
@@ -586,7 +601,6 @@ function trialsScreen() {
     startMatch();
   }));
 }
-function allLevel(id) { return S.country.levels.findIndex(L => L.clubs.some(c => c.id === id)); }
 function ordinal(n) { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
 
 // ---------- Player ----------
@@ -605,7 +619,7 @@ function playerScreen() {
   <dt>Position</dt><dd>${POSITIONS[p.pos].name}</dd>
   <dt>Foot</dt><dd>${{ R: 'Right', L: 'Left', B: 'Both' }[p.foot]}</dd>
   <dt>Nationality</dt><dd>${esc(NATION[p.nat] ? NATION[p.nat].name : p.nat)}</dd>
-  <dt>Club</dt><dd>${esc(club(S).name)}</dd>
+  <dt>Club</dt><dd>${esc(clubName(S, S.clubId))}</dd>
   <dt>Contract</dt><dd>${esc(contractText(S, S.contract))}</dd>
   ${S.nextContract ? `<dt>Next season</dt><dd>${esc(contractText(S, S.nextContract))}</dd>` : ''}
   ${S.releasedAtEnd ? '<dt>Next season</dt><dd>Released in the summer</dd>' : ''}
@@ -630,47 +644,58 @@ function seasonLine(s) {
 
 // ---------- Club ----------
 
-const TH = '<thead><tr><th scope="col">Pos</th><th scope="col">Club</th><th scope="col">P</th><th scope="col">W</th><th scope="col">D</th><th scope="col">L</th><th scope="col">GD</th><th scope="col">Pts</th></tr></thead>';
+const TH = '<thead><tr><th scope="col">Pos</th><th scope="col">Club</th><th scope="col">P</th><th scope="col">W</th><th scope="col">D</th><th scope="col">L</th><th scope="col">GD</th><th scope="col">Pts</th><th scope="col">Note</th></tr></thead>';
 function tableHtml(caption, rows, mine) {
-  return `<table><caption>${esc(caption)}</caption>${TH}<tbody>${rows.map((t, i) => `<tr${t.id === mine ? ' class="mine"' : ''}><td>${i + 1}</td><th scope="row">${esc(clubName(S, t.id))}</th><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gd}</td><td>${t.pts}</td></tr>`).join('')}</tbody></table>`;
+  return `<table><caption>${esc(caption)}</caption>${TH}<tbody>${rows.map((t, i) => `<tr${t.key === mine || t.id === mine ? ' class="mine"' : ''}><td>${t.pos || i + 1}</td><th scope="row">${esc(t.name || clubName(S, t.id))}</th><td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gd}</td><td>${t.pts}</td><td>${esc(t.zone || '')}</td></tr>`).join('')}</tbody></table>`;
 }
-function groupCaption(G) { return groupName(S, G); }
+// The division a club plays in (for the North American league, its division and the overall table).
+function divsOf(key) {
+  const [code] = parseKey(key);
+  const c = clubView(S, key);
+  return divisionsOf(S, code).filter(e => e.code === code && (e.div.g === -1 || e.div.annual ? c && c.t === e.div.t : e.div.st && e.div.st[parseKey(key)[1]]));
+}
 
 function clubScreen() {
   const sc = seniorClub(S) || S.clubId;
-  const G = groupOf(S, sc);
-  const sched = clubSchedule(S, sc);
   const R = S.loan ? S.loan.srival : S.srival;
+  const fx = clubFixtures(S, sc);
   let html = `<h2>${esc(clubName(S, sc))}${S.loan ? ' (on loan)' : ''}</h2>
   <p>${esc(statusLine())}</p>
   ${R && seniorClub(S) ? `<p>First-team rival for your position: ${esc(R.first)} ${esc(R.last)}, ${R.age}, ${skillWord(R.r)}.</p>` : ''}
-  ${G ? tableHtml(groupCaption(G), seniorTable(S, G), sc) : '<p>This club is outside the league system.</p>'}
+  ${divsOf(sc).map(e => tableHtml(e.name, tableRows(S, e), sc)).join('') || '<p>This club is outside the league system.</p>'}
   <h3>First-team fixtures and results</h3>
-  <ul class="plain">${sched.map(({ g, week }) => { const home = g.h === sc; const res = g.hs === null ? '' : `: ${home ? g.hs : g.as}-${home ? g.as : g.hs}`; return `<li>${dateText(S.weeks[week].date)}, ${esc(fixtureText(g, sc))}${res}</li>`; }).join('')}</ul>`;
-  if (S.league) {
-    const games = [];
-    S.weeks.forEach((w, i) => { const f = myFixture(S, i); if (f) games.push({ f, d: w.date }); });
+  <ul class="plain">${fx.map(f => `<li>${dateText(f.d)}, ${esc(f.comp)}: ${esc(f.opp)}${f.home === null ? '' : f.home ? ' (home)' : ' (away)'}${f.score ? `: ${f.score[0]}-${f.score[1]}` : ''}${f.text ? `. ${esc(f.text)}` : ''}</li>`).join('')}</ul>`;
+  if (S.youth) {
     const r = S.rival;
-    html += `<h3>${esc(clubName(S, S.clubId))} ${S.league.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}</h3>
+    html += `<h3>${esc(clubName(S, S.clubId))} ${S.youth.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}</h3>
     ${r && !S.ft ? `<p>Your rival in the youth side: ${esc(r.first)} ${esc(r.last)}, ${r.age}, ${skillWord(r.r)}.</p>` : ''}
-    ${tableHtml(S.league.name, table(S), S.clubId)}
+    ${tableHtml(S.youth.name, youthTable(S).map((t, i) => ({ ...t, pos: i + 1 })), S.clubId)}
     <h4>Youth fixtures and results</h4>
-    <ul class="plain">${games.map(({ f, d }) => { const home = f.h === S.clubId; const res = f.hs === null ? '' : `: ${home ? f.hs : f.as}-${home ? f.as : f.hs}`; return `<li>${dateText(d)}, ${esc(fixtureText(f))}${res}</li>`; }).join('')}</ul>`;
+    <ul class="plain">${S.youth.rounds.map(R2 => { const g = R2.games.find(x => x.h === S.clubId || x.a === S.clubId); if (!g) return ''; const home = g.h === S.clubId; return `<li>${dateText(R2.day)}, ${esc(clubName(S, home ? g.a : g.h))} (${home ? 'home' : 'away'})${g.hs === null ? '' : `: ${home ? g.hs : g.as}-${home ? g.as : g.hs}`}</li>`; }).join('')}</ul>`;
   }
   main.innerHTML = html;
 }
 
-// ---------- Tables ----------
+// ---------- Tables, cups and continental competitions ----------
 
-let tableSel = null;
+let tableCountry = null, tableSel = 0;
 function tablesScreen() {
-  const groups = S.sen.groups;
-  const mine = groupOf(S, seniorClub(S) || S.clubId);
-  if (tableSel === null || !groups[tableSel]) tableSel = Math.max(0, groups.indexOf(mine));
-  const G = groups[tableSel];
-  main.innerHTML = `<h2>League tables, ${esc(seasonLabel(S.country, S.year))}</h2>
-  <label for="tsel">League</label><select id="tsel">${groups.map((g, i) => `<option value="${i}" ${i === tableSel ? 'selected' : ''}>${esc(groupCaption(g))}</option>`).join('')}</select>
-  ${tableHtml(groupCaption(G), seniorTable(S, G), seniorClub(S) || S.clubId)}`;
+  if (!tableCountry) tableCountry = S.home;
+  const list = divisionsOf(S, tableCountry);
+  if (!list[tableSel]) tableSel = 0;
+  const E = list[tableSel];
+  const kos = knockoutsOf(S, tableCountry);
+  const confOf = { Europe: 'UEFA', 'South America': 'CONMEBOL', Asia: 'AFC', Africa: 'CAF' };
+  const conts = contSummary(S, confOf[CFG[tableCountry].conf] || 'CONCACAF');
+  main.innerHTML = `<h2>Leagues and cups</h2>
+  <label for="tcountry">Country</label><select id="tcountry">${PLAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code === tableCountry ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+  <label for="tsel">League</label><select id="tsel">${list.map((e, i) => `<option value="${i}" ${i === tableSel ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
+  ${E ? tableHtml(E.name, tableRows(S, E), seniorClub(S) || S.clubId) : ''}
+  <h3>Play-offs and cups</h3>
+  ${kos.length ? kos.map(k => `<h4>${esc(k.name)}</h4>${k.log.length ? `<ul>${k.log.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Not started.</p>'}`).join('') : '<p>None this season yet.</p>'}
+  <h3>Continental competitions</h3>
+  ${conts.length ? conts.map(c => `<h4>${esc(c.name)}${c.done && c.winner ? `: won by ${esc(c.winner)}` : ''}</h4>${c.log.length ? `<ul>${c.log.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Not started.</p>'}`).join('') : '<p>None running.</p>'}`;
+  document.getElementById('tcountry').addEventListener('change', e => { tableCountry = e.target.value; tableSel = 0; tablesScreen(); document.getElementById('tcountry').focus(); });
   document.getElementById('tsel').addEventListener('change', e => { tableSel = +e.target.value; tablesScreen(); document.getElementById('tsel').focus(); });
 }
 
@@ -685,14 +710,11 @@ function newsScreen() {
 function menuScreen() {
   main.innerHTML = `<h2>Menu</h2>
   <h3>Save</h3>
-  <div class="actions">${[1, 2, 3].map(n => `<button data-save="${n}">Save to ${esc(slotLabel(n))}</button>`).join('')}</div>
+  <div class="actions">${[1, 2, 3].map(n => `<button data-save="${n}">Save to slot ${n}</button>`).join('')}</div>
   <h3>Save file</h3>
   <div class="actions"><button id="export">Copy save to clipboard</button></div>
   <label for="imp">Paste a save to load it</label><textarea id="imp" rows="3"></textarea>
   <div class="actions"><button id="import">Load pasted save</button></div>
-  <h3>Scholarship and your first contract</h3>
-  <p>At the end of your first season the academy decides whether to offer you a two-year scholarship. In February of your second scholarship year comes decision day: a professional contract, or release in the summer. Other clubs that have been watching can make offers too. You can ask for a better professional offer once; the club may improve it or hold firm.</p>
-  <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
   <h3>Real names</h3>
   <p>${S.namesText ? 'A real names list is in use.' : 'Made-up names are in use.'}</p>
   <label for="namesfile">Choose a names list file</label><input type="file" id="namesfile" accept=".txt,text/plain">
@@ -700,28 +722,30 @@ function menuScreen() {
   <div class="actions"><button id="realnames">Use the real names list</button><button id="loadnames">Load names list</button>${S.namesText ? '<button id="clearnames">Go back to made-up names</button>' : ''}</div>
   <h3>Game</h3>
   <div class="actions"><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button><button id="how">How to play</button><button id="quit">Save and quit to title</button></div>`;
-  main.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', () => { store(SLOT(b.dataset.save), serialise()); menuScreen(); say(`Saved to slot ${b.dataset.save}.`); }));
+  main.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', async () => {
+    try { await store.save(`slot${b.dataset.save}`, serialise(), meta()); say(`Saved to slot ${b.dataset.save}.`); } catch { say('The game could not be saved on this device.'); }
+  }));
   on('export', async () => { try { await navigator.clipboard.writeText(serialise()); say('Save copied.'); } catch { say('Copying is not allowed here.'); } });
   on('import', () => { try { loadFrom(document.getElementById('imp').value); autosave(); render(); say('Save loaded.'); } catch (e) { say(e.message || 'That save could not be read.'); } });
   const useList = text => {
     const parsed = parseNames(text);
     if (!Object.keys(parsed).length) { say('No names found in that list.'); return; }
     S.namesText = text;
-    store(NAMES_KEY, text);
-    const n = applyNames(S.country, parsed);
+    setKey(NAMES_KEY, text);
+    const n = applyRealNames(S.world, parsed);
     autosave();
     menuScreen();
-    say(n ? `Names loaded: ${n} clubs renamed.` : 'Names loaded, but none are for your country.');
+    say(`Names loaded: ${n} clubs renamed.`);
   };
   on('loadnames', async () => {
     const f = document.getElementById('namesfile').files[0];
     useList(f ? await f.text() : document.getElementById('namestext').value);
   });
   on('realnames', async () => { const t = await builtInNames(); if (t) useList(t); });
-  on('clearnames', () => { S.namesText = ''; applyNames(S.country, null); autosave(); menuScreen(); say('Back to made-up names.'); });
+  on('clearnames', () => { S.namesText = ''; applyRealNames(S.world, null); autosave(); menuScreen(); say('Back to made-up names.'); });
   on('snd', () => { toggleSound(); menuScreen(); });
   on('how', howScreen);
-  on('quit', () => { autosave(); S = null; title(); });
+  on('quit', async () => { autosave(); await saving; S = null; title(); });
 }
 
 // The real names list that comes with the game (kept as a separate file, loaded only when asked for).
