@@ -127,7 +127,7 @@ function createScreen() {
   <div id="namesbox">${names ? `<label class="radio"><input type="checkbox" id="usenames" checked>Use the real names list you loaded</label>` : '<p>Made-up names. Load a names list to use real clubs.</p>'}</div>
   <label for="namesfile">Choose a names list file</label><input type="file" id="namesfile" accept=".txt,text/plain">
   <label for="namestext">Or paste a names list</label><textarea id="namestext" rows="2"></textarea>
-  <div class="actions"><button type="button" id="loadnames">Load names list</button></div>
+  <div class="actions"><button type="button" id="loadnames">Load names list</button><button type="button" id="realnames">Use the real names list</button></div>
   </fieldset>
   <label for="club">Academy club</label><select id="club"></select>
   <div class="actions"><button type="submit">Start my career</button><button type="button" id="back">Back</button></div>
@@ -151,9 +151,7 @@ function createScreen() {
   main.querySelectorAll('input[name=bg]').forEach(r => r.addEventListener('change', fillClubs));
   const hookNames = () => { const u = document.getElementById('usenames'); if (u) u.addEventListener('change', fillClubs); };
   hookNames();
-  on('loadnames', async () => {
-    const f = document.getElementById('namesfile').files[0];
-    const text = f ? await f.text() : document.getElementById('namestext').value;
+  const takeNames = text => {
     const parsed = parseNames(text);
     if (!Object.keys(parsed).length) { say('No names found in that list.'); return; }
     names = text; parsedNames = parsed;
@@ -162,7 +160,12 @@ function createScreen() {
     hookNames();
     fillClubs();
     say('Names loaded. The club list now uses real names.');
+  };
+  on('loadnames', async () => {
+    const f = document.getElementById('namesfile').files[0];
+    takeNames(f ? await f.text() : document.getElementById('namestext').value);
   });
+  on('realnames', async () => { const t = await builtInNames(); if (t) takeNames(t); });
   buildWorld();
   on('rnd', () => { const r = randomName(nat.value); document.getElementById('first').value = r.first; document.getElementById('last').value = r.last; say(`${r.first} ${r.last}`); });
   on('back', title);
@@ -492,15 +495,13 @@ function menuScreen() {
   <p>${S.namesText ? 'A real names list is in use.' : 'Made-up names are in use.'}</p>
   <label for="namesfile">Choose a names list file</label><input type="file" id="namesfile" accept=".txt,text/plain">
   <label for="namestext">Or paste a names list</label><textarea id="namestext" rows="3"></textarea>
-  <div class="actions"><button id="loadnames">Load names list</button>${S.namesText ? '<button id="clearnames">Go back to made-up names</button>' : ''}</div>
+  <div class="actions"><button id="realnames">Use the real names list</button><button id="loadnames">Load names list</button>${S.namesText ? '<button id="clearnames">Go back to made-up names</button>' : ''}</div>
   <h3>Game</h3>
   <div class="actions"><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button><button id="how">How to play</button><button id="quit">Save and quit to title</button></div>`;
   main.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', () => { store(SLOT(b.dataset.save), serialise()); menuScreen(); say(`Saved to slot ${b.dataset.save}.`); }));
   on('export', async () => { try { await navigator.clipboard.writeText(serialise()); say('Save copied.'); } catch { say('Copying is not allowed here.'); } });
   on('import', () => { try { loadFrom(document.getElementById('imp').value); autosave(); render(); say('Save loaded.'); } catch (e) { say(e.message || 'That save could not be read.'); } });
-  on('loadnames', async () => {
-    const f = document.getElementById('namesfile').files[0];
-    const text = f ? await f.text() : document.getElementById('namestext').value;
+  const takeNames = text => {
     const parsed = parseNames(text);
     if (!Object.keys(parsed).length) { say('No names found in that list.'); return; }
     S.namesText = text;
@@ -509,11 +510,25 @@ function menuScreen() {
     autosave();
     menuScreen();
     say(n ? `Names loaded: ${n} clubs renamed.` : 'Names loaded, but none are for your country.');
+  };
+  on('loadnames', async () => {
+    const f = document.getElementById('namesfile').files[0];
+    useList(f ? await f.text() : document.getElementById('namestext').value);
   });
+  on('realnames', async () => { const t = await builtInNames(); if (t) useList(t); });
   on('clearnames', () => { S.namesText = ''; applyNames(S.country, null); autosave(); menuScreen(); say('Back to made-up names.'); });
   on('snd', () => { toggleSound(); menuScreen(); });
   on('how', howScreen);
   on('quit', () => { autosave(); S = null; title(); });
+}
+
+// The real names list that comes with the game (kept as a separate file, loaded only when asked for).
+async function builtInNames() {
+  try {
+    const r = await fetch('names/real-names.txt', { cache: 'no-cache' });
+    if (!r.ok) throw new Error();
+    return await r.text();
+  } catch { say('The real names list could not be loaded.'); return null; }
 }
 
 // ---------- Start ----------
