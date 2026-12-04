@@ -8,6 +8,8 @@ import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
 import { createWorld, stepDay, findMatch, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
   parseKey, homeOf, bind, CFG, dayOf } from './game.js';
 import { applyRealNames, parseNames } from './names.js';
+import { initIntl, intlDay, natMatch, awayWithNation, afterIntl, natDutyDay } from './intl.js';
+import { randomName as rn } from './game.js';
 import { initLife, lifeWeek, growthMult, injuryMult, afterFirstTeamMatch, pressAfterMatch, pressAbout } from './life.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -53,6 +55,8 @@ export function newCareer(opts) {
   };
   bind(S);
   initLife(S);
+  if (opts.nat2 && opts.nat2 !== opts.nat) S.player.nat2 = opts.nat2;
+  initIntl(S);
   if (S.namesText && !opts.namesApplied) applyRealNames(S.world, parseNames(S.namesText));
   const p = S.player;
   p.money = 0;
@@ -246,6 +250,7 @@ export function runWeek(S) {
   while (S.world.date < S.weekEnd) {
     const d = S.world.date + 1;
     if (!S.hold) {
+      for (const t of intlDay(S, d)) S.weekNotes.push(t);
       const m = ourMatch(S, d);
       if (m) { S.pending = m; return 'match'; }
     }
@@ -265,6 +270,14 @@ export function runWeek(S) {
 function ourMatch(S, d) {
   const p = S.player;
   const sc = seniorClub(S);
+  // International duty comes first.
+  const nm = natMatch(S, d);
+  if (nm && !nm.skip) { S.hold = { day: d, kind: 'intl', keys: [] }; return nm; }
+  if (awayWithNation(S, d)) {
+    const cm = sc && findMatch(S, sc, d);
+    if (cm) S.weekNotes.push(`You are away with the national team, so you miss ${clubName(S, sc)}'s ${cm.label} match.`);
+    return null;
+  }
   if (sc) {
     const m = findMatch(S, sc, d);
     if (m) {
@@ -321,7 +334,11 @@ export function kickOff(S) {
   const p = S.player;
   const usStr = P.usBase + (P.role === 'start' ? (overall(p) - P.usBase) / 11 : 0);
   const usId = P.trial ? P.trialClub : P.clubId;
-  S.match = newMatch({
+  const natNames = (code, n) => Array.from({ length: n }, () => rn(code).last);
+  S.match = P.intl ? newMatch({
+    us: P.usName, them: P.themName, home: P.home !== false, usStr, themStr: P.themStr,
+    role: P.role, player: p, teammates: natNames(P.natCode, 16), oppPlayers: natNames(P.oppCode, 12),
+  }) : newMatch({
     us: clubName(S, usId), them: clubName(S, P.oppId), home: P.home !== false, usStr, themStr: P.themStr,
     role: P.role, player: p, teammates: P.senior ? S.teammatesSr : S.teammates, oppPlayers: names(S, 12),
   });
@@ -343,6 +360,19 @@ export function afterMatch(S) {
     const v = trialVerdict(S, P.trialClub, st.r);
     report.push(v.text);
     addLog(S, `Trial at ${clubName(S, P.trialClub)}: rated ${st.r}. ${v.ok ? 'They offered you a deal.' : 'No offer.'}`);
+    S.match = null; S.pending = null;
+    return report;
+  }
+  if (P.intl) {
+    const usHost = P.hk === P.natCode;
+    S.force = { kind: 'intl', hk: P.hk, ak: P.ak, hg: usHost ? us : them, ag: usHost ? them : us, sh: usHost ? P.usBase : P.themStr, sa: usHost ? P.themStr : P.usBase, ko: P.ko,
+      names: { [P.natCode]: P.usName, [P.oppCode]: P.themName } };
+    if (st.r !== null) {
+      report.push(`Your rating: ${st.r} out of 10. ${statLine(st)}`);
+      report.push(`The ${P.youth ? 'coach' : 'national team manager'}: ${coachSays(st, m.coach, P.role)}`);
+      if (chance(0.012 + (p.cond < 50 ? 0.03 : 0))) { const n = injure(p); report.push(`You come off with ${n}. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured on international duty: ${n}.`); if (S.intl.camp) S.intl.camp = null; }
+    }
+    report.push(...afterIntl(S, P, st, us, them));
     S.match = null; S.pending = null;
     return report;
   }
@@ -399,7 +429,7 @@ export function knockoutNote(S) {
   S.lastForced = null;
   if (!F || !F.res || (!F.res.et && !F.res.pens)) return null;
   const r = F.res;
-  const n = k => clubName(S, k);
+  const n = k => (F.names && F.names[k]) || clubName(S, k);
   let t = '';
   if (r.et) t += `Extra time: ${n(F.hk)} ${r.hg + r.et[0]}, ${n(F.ak)} ${r.ag + r.et[1]}. `;
   if (r.pens) t += `${r.winner === 0 ? n(F.hk) : n(F.ak)} win ${Math.max(...r.pens)}-${Math.min(...r.pens)} on penalties.`;
@@ -451,6 +481,8 @@ export function skipToPreseason(S) {
   // A cup or continental tie inside the break stops the rest there.
   let days = 0;
   while (S.world.date < target && !(sc && findMatch(S, sc, S.world.date + 1))) {
+    for (const t of intlDay(S, S.world.date + 1)) (S.weekNotes = S.weekNotes || []).push(t);
+    if (natDutyDay(S, S.world.date + 1)) break;
     stepDay(S, S.world.date + 1); playYouthDay(S, S.world.date);
     // Wages are paid and bills come in through the break.
     if (++days % 7 === 0) { payWeek(S); lifeWeek(S); }

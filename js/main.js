@@ -6,6 +6,10 @@ import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, 
 import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickOff, afterMatch, knockoutNote, seasonReview, verdict, nextSeason, youthTable, clubName, dateText, seniorClub, loanWindowOpen, askLoan, takeLoan, summerLoan, quietUntil, skipToPreseason, age as ageOf } from './career.js';
 import { parseNames, applyRealNames, applyLabels } from './names.js';
 import { convertOldSave } from './convert.js';
+import { initIntl, nationOptions, chooseNation, tieText as natTieText, seniorLevel, nextNatMatches, sideLabel } from './intl.js';
+import { natCompName, nationName, natRanking } from './shared/national.js';
+import { stageTable, compDays } from './shared/comp.js';
+import { tieText as koTieText } from './shared/ko.js';
 import * as store from './storage.js';
 import { initLife, LIFE_CHOICES, LIFE_LABELS, allowed, lifeCost, livingCost, familyHelp, acceptSponsor, declineSponsor, answerPress, personality, repWord, fansWord, imageWord } from './life.js';
 import { runToNext, choose, scoreLine } from './match.js';
@@ -42,6 +46,7 @@ function loadFrom(text) {
   } else S = data;
   bind(S);
   initLife(S);
+  initIntl(S);
   seedRng(S.rng || 1);
   applyLabels(S.world, S.namesText ? parseNames(S.namesText) : null);
   migrate(S);
@@ -51,7 +56,7 @@ const metaText = m => `${m.name}, ${m.age}, ${m.club}, ${m.date}`;
 
 // ---------- Navigation ----------
 
-const PAGES = [['week', 'This week'], ['player', 'Player'], ['career', 'Career'], ['life', 'Life'], ['club', 'Club'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
+const PAGES = [['week', 'This week'], ['player', 'Player'], ['career', 'Career'], ['life', 'Life'], ['club', 'Club'], ['intl', 'International'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
 function showNav(show) {
   nav.hidden = !show;
   if (!show) { nav.innerHTML = ''; return; }
@@ -69,7 +74,7 @@ function render() {
   if (S.phase === 'trials') { showNav(false); trialsScreen(); return focusHeading(); }
   if (S.phase === 'loan' || S.loanOffers) { showNav(false); loanScreen(); return focusHeading(); }
   showNav(true);
-  ({ week: weekScreen, player: playerScreen, career: careerScreen, life: lifeScreen, club: clubScreen, tables: tablesScreen, news: newsScreen, menu: menuScreen })[page]();
+  ({ week: weekScreen, player: playerScreen, career: careerScreen, life: lifeScreen, club: clubScreen, tables: tablesScreen, intl: intlScreen, news: newsScreen, menu: menuScreen })[page]();
   focusHeading();
 }
 
@@ -125,6 +130,9 @@ function howScreen() {
   <h3>Life off the pitch</h3>
   <p>The Life page shows your money each week (wages, your agent's cut, sponsors, and your living costs and lifestyle), your reputation, what the fans think of you, your public image and your personality. Choose your home, diet, personal trainer, social life, hobby and car: a better home, diet and trainer help you recover and grow; a lively social life lifts your mood but costs fitness and can land you in the papers. Under 18 you live with your family or in the club's digs. Run out of money and you will have to sell up.</p>
   <p>First-team appearances, wins, goals and assists earn match bonuses. As your name grows, sponsors (fictional brands) offer deals. After big performances, bad days, runs on the bench, transfer rumours or a scandal, the press wants a word: your answers move your reputation, the fans, the manager and your personality. Your personality grows from your choices: professional or easily distracted, calm or hot-headed, ambitious, loyal or not, modest or arrogant. A professional grows a little faster and gets injured a little less; an arrogant player takes being dropped harder; a disloyal one draws more interest from other clubs.</p>
+  <h3>International football</h3>
+  <p>International football is simulated with the Ninety Minutes international system: the windows, the Nations Leagues, qualifying and finals for every confederation, and the youth championships from Under-17 to the Olympics. Your nation's youth sides call you up when you are good enough for your age group; the senior side names its squad when each window opens and a week before a finals tournament. Playing first-team football, good form and a growing reputation all help. While you are away you miss your club's matches.</p>
+  <p>If you have a second nationality, choose on the International page which nation to make yourself available for. Youth matches and friendlies do not tie you; your first competitive senior match does. A one-off switch is possible only if you had no more than three competitive caps, all before 21, none at a finals tournament, and three years have passed since the last.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -144,6 +152,7 @@ function createScreen() {
   <label for="last">Last name</label><input type="text" id="last" value="${esc(nm.last)}" autocomplete="off" required>
   <div class="actions"><button type="button" id="rnd">Random name for my nationality</button></div>
   <label for="nat">Nationality</label><select id="nat">${nations.map(n => `<option value="${n.code}" ${n.code === 'ENG' ? 'selected' : ''}>${esc(n.name)}</option>`).join('')}</select>
+  <label for="nat2">Second nationality, through a parent or grandparent</label><select id="nat2"><option value="">None</option>${nations.map(n => `<option value="${n.code}">${esc(n.name)}</option>`).join('')}</select>
   <label for="country">Academy country</label><select id="country">${PLAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code === 'ENG' ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <label for="pos">Position</label><select id="pos">${POS_ORDER.map(k => `<option value="${k}" ${k === 'ST' ? 'selected' : ''}>${POSITIONS[k].name}</option>`).join('')}</select>
   <label for="foot">Preferred foot</label><select id="foot"><option value="R">Right</option><option value="L">Left</option><option value="B">Both</option></select>
@@ -203,7 +212,7 @@ function createScreen() {
     const last = document.getElementById('last').value.trim() || nm.last;
     const bg = main.querySelector('input[name=bg]:checked').value;
     const use = document.getElementById('usenames');
-    S = newCareer({ first, last, nat: nat.value, country: country.value, pos: document.getElementById('pos').value, foot: document.getElementById('foot').value, bg, namesText: use && use.checked ? names : '', namesApplied: true, world, clubId: clubSel.value });
+    S = newCareer({ first, last, nat: nat.value, nat2: document.getElementById('nat2').value || null, country: country.value, pos: document.getElementById('pos').value, foot: document.getElementById('foot').value, bg, namesText: use && use.checked ? names : '', namesApplied: true, world, clubId: clubSel.value });
     page = 'week'; weekReport = null;
     autosave();
     render();
@@ -258,8 +267,8 @@ function weekScreen() {
   if (S.pending) {
     const P = S.pending;
     const where = P.home === null ? 'at a neutral ground' : P.home ? 'at home' : 'away';
-    const side = P.senior ? clubName(S, P.clubId) : `${clubName(S, P.clubId)} ${S.youth && S.youth.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}`;
-    html += `<h2>Match day, ${esc(dateText(P.day))}: ${esc(side)} against ${esc(clubName(S, P.oppId))}, ${where}</h2><p>${esc(P.label)}. ${esc(P.note)}</p><div class="actions"><button id="ko">Kick off</button></div>`;
+    const side = P.intl ? P.usName : P.senior ? clubName(S, P.clubId) : `${clubName(S, P.clubId)} ${S.youth && S.youth.name.startsWith('Under-21') ? 'Under-21s' : 'Under-18s'}`;
+    html += `<h2>Match day, ${esc(dateText(P.day))}: ${esc(side)} against ${esc(P.intl ? P.themName : clubName(S, P.oppId))}, ${where}</h2><p>${esc(P.label)}. ${esc(P.note)}</p><div class="actions"><button id="ko">Kick off</button></div>`;
     main.innerHTML = html;
     on('ko', () => { weekReport = null; kickOff(S); startMatch(); });
     return;
@@ -624,7 +633,8 @@ function playerScreen() {
   <dt>Age</dt><dd>${p.age}</dd>
   <dt>Position</dt><dd>${POSITIONS[p.pos].name}</dd>
   <dt>Foot</dt><dd>${{ R: 'Right', L: 'Left', B: 'Both' }[p.foot]}</dd>
-  <dt>Nationality</dt><dd>${esc(NATION[p.nat] ? NATION[p.nat].name : p.nat)}</dd>
+  <dt>Nationality</dt><dd>${esc(NATION[p.nat] ? NATION[p.nat].name : p.nat)}${p.nat2 ? ` and ${esc(nationName(p.nat2))}` : ''}</dd>
+  <dt>International</dt><dd>${S.intl.caps ? `${S.intl.caps} ${S.intl.caps === 1 ? 'cap' : 'caps'} and ${S.intl.goals} ${S.intl.goals === 1 ? 'goal' : 'goals'} for ${esc(nationName(S.intl.rep))}` : `Uncapped at senior level`}</dd>
   <dt>Club</dt><dd>${esc(clubName(S, S.clubId))}</dd>
   <dt>Contract</dt><dd>${esc(contractText(S, S.contract))}</dd>
   ${S.nextContract ? `<dt>Next season</dt><dd>${esc(contractText(S, S.nextContract))}</dd>` : ''}
@@ -768,6 +778,91 @@ function pressScreen() {
 }
 
 // ---------- News ----------
+
+// ---------- International ----------
+
+let intlView = { tab: 'me', id: null, stage: null, round: null };
+function intlSel(id, label, options, value) {
+  return `<label for="${id}">${label}</label><select id="${id}">${options.map(([v, t]) => `<option value="${esc(String(v))}" ${String(v) === String(value) ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
+}
+function intlTable(rows, caption, me) {
+  return `<table><caption>${esc(caption)}</caption><thead><tr><th scope="col">Position</th><th scope="col">Team</th><th scope="col">Played</th><th scope="col">Won</th><th scope="col">Drawn</th><th scope="col">Lost</th><th scope="col">Goals for</th><th scope="col">Goals against</th><th scope="col">Points</th></tr></thead><tbody>${rows.map(r => `<tr${r.key === me ? ' class="mine"' : ''}><td>${r.pos}</td><th scope="row">${esc(nationName(r.key))}</th><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.f}</td><td>${r.a}</td><td>${r.pts}</td></tr>`).join('')}</tbody></table>`;
+}
+function intlStage(comp, st, me) {
+  if (st.type === 'ko') {
+    const i = intlView.round !== null && st.rounds[intlView.round] ? intlView.round : st.rounds.length - 1;
+    const R = st.rounds[i];
+    if (!R) return '<p>Not drawn yet.</p>';
+    const rsel = st.rounds.length > 1 ? intlSel('iv-round', 'Round', st.rounds.map((x, k) => [k, x.name]), i) : '';
+    const ties = R.ties.map(t => {
+      const txt = t.winner ? koTieText(nationName, t) : `${nationName(t.h)} against ${nationName(t.a)}${t.legs === 2 ? ', two legs' : ''}`;
+      return `<li${t.h === me || t.a === me ? ' class="mine"' : ''}>${esc(txt)}</li>`;
+    }).join('');
+    return `${rsel}<h4>${esc(R.name)}, ${R.days.map(d => esc(dateText(d))).join(' and ')}</h4><ul>${ties}</ul>`;
+  }
+  const out = [];
+  // Your nation's group first.
+  const order = st.groups.map((g, gi) => gi).sort((a, b) => (st.groups[b].includes(me) ? 1 : 0) - (st.groups[a].includes(me) ? 1 : 0));
+  for (const gi of order) {
+    const cap = st.names && st.names[gi] ? `${st.name}: ${st.names[gi]}` : st.groups.length > 1 ? `${st.name}, group ${gi + 1}` : st.name;
+    out.push(intlTable(stageTable(st, gi), cap, me));
+  }
+  return out.join('');
+}
+function intlScreen() {
+  const w = S.world, I = S.intl, p = S.player, code = I.rep;
+  const tabSel = intlSel('iv-tab', 'Show', [['me', 'My international career'], ['comps', 'Competitions'], ['rank', 'World ranking'], ['results', 'Recent results']], intlView.tab);
+  let body = '';
+  if (intlView.tab === 'me') {
+    const opts = nationOptions(S);
+    const camp = I.camp && I.camp.picked ? (I.camp.side === 'senior' ? `In the ${nationName(code)} squad (${I.camp.why}).` : `In the ${nationName(code)} ${I.camp.name} squad.`) : 'Not with a national squad right now.';
+    const youth = Object.entries(I.youth);
+    const next = nextNatMatches(S, 6);
+    const lvl = Math.round(seniorLevel(S));
+    body = `<dl class="facts">
+    <dt>Playing for</dt><dd>${esc(nationName(code))}</dd>
+    <dt>Eligibility</dt><dd>${esc(natTieText(S))}</dd>
+    <dt>Now</dt><dd>${esc(camp)}</dd>
+    <dt>Senior caps</dt><dd>${I.caps} (${I.ccaps} competitive), ${I.goals} ${I.goals === 1 ? 'goal' : 'goals'}</dd>
+    ${youth.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.caps} ${v.caps === 1 ? 'cap' : 'caps'}, ${v.goals} ${v.goals === 1 ? 'goal' : 'goals'}</dd>`).join('')}
+    <dt>The senior side</dt><dd>Ranked ${natRanking(w).findIndex(r => r.code === code) + 1} in the world. Their regulars are about ${lvl} overall; you are ${overall(p)}.</dd>
+    </dl>
+    ${opts.length > 1 ? `<h3>Which nation?</h3><p>You can choose which of your nations to make yourself available for.</p>${intlSel('iv-nation', 'Available for', opts.map(c => [c, nationName(c)]), code)}` : ''}
+    <h3>Coming up for ${esc(nationName(code))}</h3><ul>${next.map(x => `<li>${esc(dateText(x.d))}, ${esc(sideLabel(S, x.comp))}, ${esc(x.comp ? natCompName(x.comp.key) : 'International friendly')}${x.round ? `, ${esc(x.round)}` : ''}: ${esc(nationName(x.h))} against ${esc(nationName(x.a))}</li>`).join('') || '<li>Nothing scheduled yet.</li>'}</ul>
+    ${I.honours.length ? `<h3>International honours</h3><ul>${I.honours.map(h => `<li>${esc(natCompName(h.key))} ${esc(h.label)}${h.side === 'youth' ? ' (youth side)' : ''}</li>`).join('')}</ul>` : ''}
+    <h3>Your international matches</h3><ul>${I.games.slice(0, 20).map(g => `<li>${esc(dateText(g.d))}, ${esc(g.side)}, ${esc(g.comp)}: ${g.us}-${g.them} against ${esc(g.opp)}${g.r !== null ? `, ${g.min} minutes, rated ${g.r}${g.g ? `, ${g.g} ${g.g === 1 ? 'goal' : 'goals'}` : ''}` : ', unused substitute'}</li>`).join('') || '<li>None yet.</li>'}</ul>`;
+  } else if (intlView.tab === 'rank') {
+    const rk = natRanking(w);
+    const rows = rk.map((r, i) => ({ ...r, i })).filter(r => r.i < 50 || r.code === code);
+    body = `<table><caption>World ranking by rating</caption><thead><tr><th scope="col">Rank</th><th scope="col">Nation</th><th scope="col">Rating</th></tr></thead><tbody>${rows.map(r => `<tr${r.code === code ? ' class="mine"' : ''}><td>${r.i + 1}</td><th scope="row">${esc(nationName(r.code))}</th><td>${r.elo}</td></tr>`).join('')}</tbody></table>`;
+  } else if (intlView.tab === 'results') {
+    const rs = w.intl.recent.filter(r => r[2] === code || r[3] === code).slice(0, 40);
+    body = `<h3>${esc(nationName(code))}, all sides</h3><ul>${rs.map(r => `<li>${esc(dateText(r[0]))}, ${esc(natCompName(r[1]))}: ${esc(nationName(r[2]))} ${r[4]}, ${esc(nationName(r[3]))} ${r[5]}${r[6] ? ` (${esc(nationName(r[6]))} win on penalties)` : ''}</li>`).join('') || '<li>No matches yet.</li>'}</ul>`;
+  } else {
+    const has = c => c.stages.some(st => st.groups ? st.groups.some(g => g.includes(code)) : st.rounds.some(R => R.ties.some(t => t.h === code || t.a === code)));
+    const comps = w.intl.comps.filter(c => c.stages.length).sort((a, b) => (has(b) - has(a)) || (a.done - b.done) || a.y - b.y || a.id.localeCompare(b.id));
+    const pick = comps.find(c => c.id === intlView.id) || comps[0];
+    if (!pick) body = '<p>Nothing drawn yet.</p>';
+    else {
+      const title = c => `${natCompName(c.key)} ${c.label}${c.done ? ', finished' : ''}${has(c) ? `, with ${nationName(code)}` : ''}`;
+      const sIdx = intlView.stage !== null && pick.stages[intlView.stage] ? intlView.stage : pick.stages.length - 1;
+      const st = pick.stages[sIdx];
+      let status = '';
+      if (pick.done) status = pick.winner ? `<p>${esc(nationName(pick.winner))} won, beating ${esc(nationName(pick.runnerUp))} in the final.</p>` : (pick.data.qualified ? `<p>Qualified: ${esc(pick.data.qualified.map(nationName).join(', '))}.</p>` : '');
+      else { const d = compDays(pick)[0]; if (d) status = `<p>Next matches: ${esc(dateText(d))}.</p>`; }
+      body = `${intlSel('iv-comp', 'Competition', comps.map(c => [c.id, title(c)]), pick.id)}${status}${pick.stages.length > 1 ? intlSel('iv-stage', 'Stage', pick.stages.map((x, i) => [i, x.name]), sIdx) : ''}<h3>${esc(st.name || '')}</h3>${intlStage(pick, st, code)}`;
+    }
+    const hist = w.intl.hist.filter(h => h.winner && !/q$/.test(h.key)).slice(-10).reverse();
+    if (hist.length) body += `<h3>Recent winners</h3><ul>${hist.map(h => `<li>${esc(natCompName(h.key))} ${esc(h.label)}: ${esc(nationName(h.winner))} beat ${esc(nationName(h.runnerUp))}</li>`).join('')}</ul>`;
+  }
+  main.innerHTML = `<h2>International</h2>${tabSel}${body}`;
+  const ch = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('change', () => { fn(el.value); intlScreen(); const again = document.getElementById(id); if (again) again.focus(); }); };
+  ch('iv-tab', v => { intlView = { tab: v, id: null, stage: null, round: null }; });
+  ch('iv-comp', v => { intlView.id = v; intlView.stage = null; intlView.round = null; });
+  ch('iv-stage', v => { intlView.stage = +v; intlView.round = null; });
+  ch('iv-round', v => { intlView.round = +v; });
+  ch('iv-nation', v => { const t = chooseNation(S, v); autosave(); if (t) say(t); });
+}
 
 function newsScreen() {
   main.innerHTML = `<h2>News</h2><ul class="plain">${S.log.map(l => `<li>${dateText(l.d)}: ${esc(l.t)}</li>`).join('')}</ul>`;

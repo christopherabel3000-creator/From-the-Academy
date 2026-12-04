@@ -5,6 +5,7 @@ import { rand, poisson } from './shared/rng.js';
 import { createLite, liteStep, liteHooks, CFG, liteTable, overallDiv, isSeriesDiv, annualDiv } from './shared/lite.js';
 import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder } from './shared/continental.js';
 import { matchesOn } from './shared/comp.js';
+import { createIntl, intlAdvance } from './shared/national.js';
 import { tieLeg, tieText } from './shared/ko.js';
 import { dayNumber } from './shared/world.js';
 import { NAMES } from './shared/data/names.js';
@@ -36,9 +37,10 @@ export function randomName(code) { const P = namePool(homeOf(code)); return { fi
 // ---------- Creating the world ----------
 
 export function createWorld(date) {
-  const world = { date, season: new Date(date * 864e5).getUTCFullYear(), clubs: {}, news: null, lite: null, cont: null };
+  const world = { date, season: new Date(date * 864e5).getUTCFullYear(), clubs: {}, players: {}, news: [], lite: null, cont: null };
   createLite(world);
   createCont(world);
+  createIntl(world);
   return world;
 }
 
@@ -211,7 +213,7 @@ liteHooks.play = (Lx, host, away, neutral, ko) => {
 };
 
 // Your result (ninety minutes), then extra time and penalties if a knockout needs them.
-function forced(F, hk, ko) {
+export function forced(F, hk, ko) {
   const flip = hk !== F.hk;
   const hg = flip ? F.ag : F.hg, ag = flip ? F.hg : F.ag;
   const res = { hg, ag, et: null, pens: null, winner: hg > ag ? 0 : ag > hg ? 1 : null };
@@ -250,6 +252,14 @@ export function stepDay(S, day) {
     S.force.used = true;
   }
   if (!S.hold || S.hold.kind !== 'cont' || override) playContDay(w, day, override, null);
+  // International football (the Ninety Minutes international system). Your nation's match, once played, is handed in.
+  if (!w.intl) { w.players = w.players || {}; w.news = []; createIntl(w); w.intl.cursor = day - 1; }
+  if (S.force && S.force.kind === 'intl') {
+    w.intl.ntOverride = { h: S.force.hk, a: S.force.ak, res: forced(S.force, S.force.hk, S.force.ko) };
+    S.force.used = true;
+  }
+  intlAdvance(w, day);
+  w.intl.ntOverride = null;
 }
 
 // The day after the last day played.

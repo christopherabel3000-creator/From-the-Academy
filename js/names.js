@@ -5,6 +5,7 @@
 // a real club goes to the club in its own town first.
 import { CFG } from './shared/lite.js';
 import { COMP_NAMES, COMP_DEFAULTS } from './shared/continental.js';
+import { NAT_COMP_NAMES, NAT_COMP_DEFAULTS } from './shared/national.js';
 
 // The game's own labels, so a list can be taken back out.
 const DEF = Object.fromEntries(Object.values(CFG).map(C => [C.code, {
@@ -41,6 +42,7 @@ export function parseNames(text) {
 // League, group, cup and competition names (kept in the game's settings, so they are applied again on every load).
 export function applyLabels(world, parsed) {
   for (const k of Object.keys(COMP_DEFAULTS)) COMP_NAMES[k] = (parsed && parsed.comps && parsed.comps[k]) || COMP_DEFAULTS[k];
+  for (const k of Object.keys(NAT_COMP_DEFAULTS)) NAT_COMP_NAMES[k] = (parsed && parsed.comps && parsed.comps[k]) || NAT_COMP_DEFAULTS[k];
   for (const C of Object.values(CFG)) {
     const src = parsed && parsed[C.code], D = DEF[C.code];
     const old = C.tiers.map(t => t.name);
