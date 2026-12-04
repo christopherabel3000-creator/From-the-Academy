@@ -118,7 +118,7 @@ export const FREE_TIME = {
   video: { name: 'Video study', blurb: 'Learn the game from footage: positioning, vision and composure.' },
 };
 
-function ageFactor(age) { return age <= 15 ? 1.1 : age === 16 ? 1.05 : age === 17 ? 1 : age === 18 ? 0.9 : age <= 21 ? 0.75 : age <= 24 ? 0.5 : 0.25; }
+function ageFactor(age) { return age <= 15 ? 1.1 : age === 16 ? 1.05 : age === 17 ? 1 : age === 18 ? 0.9 : age <= 21 ? 0.75 : age <= 24 ? 0.5 : age <= 29 ? 0.25 : 0.12; }
 function earlyFactor(p) { const e = BACKGROUNDS[p.bg].early; return p.age <= 15 ? e : p.age === 16 ? 1 + (e - 1) * 0.7 : p.age === 17 ? 1 + (e - 1) * 0.4 : 1; }
 
 // One week of training. Returns the skills that moved by a whole point, for the week's report.

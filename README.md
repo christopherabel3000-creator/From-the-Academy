@@ -4,7 +4,7 @@ A screen-reader-first, single-player football (soccer) career game. You are one 
 
 See [DESIGN.md](DESIGN.md) for the full design.
 
-## Status: Milestone 6 (international career)
+## Status: Milestone 7 (honours, ageing, retirement and legacy)
 
 - Create your player: name, nationality (any of 211 nations), academy country (every country in the Ninety Minutes world), position, preferred foot, starting background (top academy, small local club, late developer) and your academy club (top-level clubs for a top academy, the bottom two levels for a small local club, any club for a late developer).
 - Your academy club comes from that country's real league structure, with fictional clubs in real towns. A twelve-team under-18 league around your club's level, played home and away from August to May.
@@ -34,6 +34,11 @@ See [DESIGN.md](DESIGN.md) for the full design.
 - Call-ups at the Ninety Minutes level: the senior squad is named when a window opens and a week before a finals tournament, picking players within six of the nation's regulars (seven for England), on ability, form, reputation, fitness and first-team football; youth squads at that level less the age group's gap. Start, bench or left out for each match. Your nation's matches are played as key moments and the result goes back into the international system (extra time and penalties when a knockout needs them). You miss club matches while away. Senior and youth caps and goals, a senior debut, international tournament wins.
 - Dual nationality: a second nationality (through a parent or grandparent) at the start. You choose which nation to make yourself available for until a competitive senior match ties you; the one-off switch follows the Ninety Minutes rules (no more than three competitive caps, all before 21, none at a finals tournament, three years since the last).
 - An International page: your international career, your nation's fixtures, every competition's groups and knockout rounds, the world ranking and your nation's results.
+- Honours (Milestone 7): league titles (including play-off titles, the North American league's cup and best regular-season record, and split-season phases), promotions, domestic cups and continental trophies won by a club you played for (five league appearances for a title, one in the competition for a cup), and international tournaments.
+- Season awards in your league: player of the season, young player of the season, the golden boot (with the winner's name and goals when it is not you), team of the season and your club's player of the season, judged on your league season. The Golden Crown, a fictional award for the world's best player, every December: a top-30 voting list from your last twelve months (form, goals, trophies, your club's standing).
+- Ageing: from the late twenties pace fades first, then stamina, strength and later the touch; professionalism, diet and a personal trainer slow it, and older players get injured more often.
+- Career statistics by club (appearances, starts, goals, assists, expected goals and assists, clean sheets, average rating) and a best overall rating.
+- Retirement when you choose (from 30, or earlier without a contract), and at 42 at the latest. The legacy page records the whole career, with a legacy score and a verdict, and a hall of fame keeps every retired player on this device (from the title screen).
 - Real names follow levels, groups and divisions (in closed leagues, real clubs go to their own towns), the feeder clubs, league, cup and continental competition names.
 - Real names: load the Ninety Minutes real names list (`names/real-names.txt`) from the Menu or when starting a career.
 - Autosave, three save slots, and save copy and paste.

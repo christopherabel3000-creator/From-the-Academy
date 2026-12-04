@@ -10,6 +10,7 @@ import { createWorld, stepDay, findMatch, clubOf, clubName, clubView, strOf, nat
 import { applyRealNames, parseNames } from './names.js';
 import { initIntl, intlDay, natMatch, awayWithNation, afterIntl, natDutyDay } from './intl.js';
 import { randomName as rn } from './game.js';
+import { initRecord, ageWeek, ageInjury, recordSenior, recordIntl, honoursWeek, seasonAwards, worldAwardDue, worldAward } from './legacy.js';
 import { initLife, lifeWeek, growthMult, injuryMult, afterFirstTeamMatch, pressAfterMatch, pressAbout } from './life.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -131,6 +132,7 @@ export function startSeason(S) {
   S.youth = youthEligible(S) ? buildYouth(S) : null;
   p.season = newSeasonStats();
   p.seasonSr = newSeasonStats();
+  p.seasonLg = newSeasonStats();
   p.seasonStartOvr = overall(p);
   p.form = []; p.formSr = [];
   if (S.youth && (!S.rival || S.rival.age >= (p.age >= 18 ? 22 : 18))) {
@@ -212,7 +214,7 @@ export function playWeek(S, plan) {
     p.opinion = clamp(p.opinion + opDelta, 0, 100);
     if (S.ft) S.mgr.opinion = clamp(S.mgr.opinion + opDelta * 0.6, 0, 100);
     if (S.loan) S.loan.opinion = clamp(S.loan.opinion + opDelta * 0.6, 0, 100);
-    let risk = (I.inj + (p.cond < 60 ? 0.02 : 0)) * injuryMult(S);
+    let risk = (I.inj + (p.cond < 60 ? 0.02 : 0)) * injuryMult(S) * ageInjury(p.age);
     if (plan.free === 'extra') { p.cond = clamp(p.cond - 6, 0, 100); risk += 0.006; p.opinion = clamp(p.opinion + 0.5, 0, 100); }
     if (chance(risk)) { const n = injure(p); rep.push(`Injury: you pick up ${n} in training. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured in training: ${n}.`); }
   }
@@ -227,8 +229,13 @@ export function playWeek(S, plan) {
   else if (chance(0.02)) { p.mor = clamp(p.mor - 6, 0, 100); rep.push('A rough week at home has knocked your mood.'); }
   if (S.rival) S.rival.r = Math.round((S.rival.r + 0.13 + normal() * 0.08) * 100) / 100;
   for (const R of [S.srival, S.loan && S.loan.srival].filter(Boolean)) R.r = Math.round((R.r + (R.age < 25 ? 0.04 : R.age > 30 ? -0.04 : 0) + normal() * 0.05) * 100) / 100;
+  initRecord(S);
+  const slip = ageWeek(S, growthMult(S));
   const after = overall(p);
   if (after > before) rep.push(`Your overall rating is up to ${after}.`);
+  else if (slip && after < before) rep.push(slip);
+  for (const t of honoursWeek(S)) rep.push(t);
+  if (worldAwardDue(S)) { const t = worldAward(S, strOf(S, seniorClub(S) || S.clubId)); if (t) rep.push(t); }
   S.playedLast = false;
   payWeek(S);
   lifeWeek(S).forEach(t => { rep.push(t); addLog(S, t); });
@@ -260,6 +267,8 @@ export function runWeek(S) {
     playYouthDay(S, d);
     if (S.world.lite.c[parseKey(S.clubId)[0]].history.length > S.sinfo.seasons && !S.seasonOver) {
       S.seasonOver = true;
+      const sc = seniorClub(S);
+      S.endNotes = [...honoursWeek(S), ...(sc && S.player.seasonLg.apps ? seasonAwards(S, sc, finishOf(S, sc)) : [])];
       return 'season';
     }
   }
@@ -373,6 +382,7 @@ export function afterMatch(S) {
       if (chance(0.012 + (p.cond < 50 ? 0.03 : 0))) { const n = injure(p); report.push(`You come off with ${n}. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured on international duty: ${n}.`); if (S.intl.camp) S.intl.camp = null; }
     }
     report.push(...afterIntl(S, P, st, us, them));
+    recordIntl(S, P, st);
     S.match = null; S.pending = null;
     return report;
   }
@@ -405,6 +415,7 @@ export function afterMatch(S) {
     report.push(`Your rating: ${st.r} out of 10. ${statLine(st)}`);
     const who = senior ? `Manager ${S.loan ? S.loan.mgr : S.mgr.name}` : `Coach ${S.coach}`;
     report.push(`${who}: ${coachSays(st, m.coach, P.role)}`);
+    if (senior) recordSenior(S, { ...P, clubName: clubName(S, P.clubId) }, st);
     if (senior && !S.loan && !S.debut) { S.debut = true; report.push('Your first-team debut!'); addLog(S, `First-team debut for ${clubName(S, P.clubId)}.`); }
     if (senior) {
       const big = P.kind === 'cont' || /final|semi/i.test(P.label);
@@ -412,7 +423,7 @@ export function afterMatch(S) {
       if (bonus > 0) report.push(`Match bonus: ${bonusText(S, bonus)}.`);
       S.press = pressAfterMatch(S, st, { benchRun: S.benchRun || 0, bigNext: false });
     }
-    if (chance(0.012 + (senior ? 0.006 : 0) + (p.cond < 50 ? 0.03 : 0))) { const n = injure(p); report.push(`You come off with ${n}. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured in a match: ${n}.`); }
+    if (chance((0.012 + (senior ? 0.006 : 0) + (p.cond < 50 ? 0.03 : 0)) * ageInjury(p.age))) { const n = injure(p); report.push(`You come off with ${n}. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured in a match: ${n}.`); }
   }
   if (Math.sign(us - them) !== 0) p.mor = clamp(p.mor + Math.sign(us - them) * 1.5, 0, 100);
   const res = us > them ? 'won' : us < them ? 'lost' : 'drew';
@@ -485,7 +496,7 @@ export function skipToPreseason(S) {
     if (natDutyDay(S, S.world.date + 1)) break;
     stepDay(S, S.world.date + 1); playYouthDay(S, S.world.date);
     // Wages are paid and bills come in through the break.
-    if (++days % 7 === 0) { payWeek(S); lifeWeek(S); }
+    if (++days % 7 === 0) { payWeek(S); lifeWeek(S); ageWeek(S, growthMult(S)); for (const t of honoursWeek(S)) (S.weekNotes = S.weekNotes || []).push(t); }
   }
   S.weekEnd = S.world.date;
   S.player.cond = 100;
@@ -597,6 +608,7 @@ export function verdict(r) {
 
 // Into the next season, once the summer's business is done.
 export function nextSeason(S) {
+  S.endNotes = null;
   const r = seasonReview(S);
   S.history.push(r);
   S.player.career.push(r);

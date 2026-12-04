@@ -6,6 +6,7 @@ import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, 
 import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickOff, afterMatch, knockoutNote, seasonReview, verdict, nextSeason, youthTable, clubName, dateText, seniorClub, loanWindowOpen, askLoan, takeLoan, summerLoan, quietUntil, skipToPreseason, age as ageOf } from './career.js';
 import { parseNames, applyRealNames, applyLabels } from './names.js';
 import { convertOldSave } from './convert.js';
+import { initRecord, careerTotals, canRetire, mustRetire, retire, hallEntry, legacyScore, legacyWord, ordinal as ord, AWARD_NAME } from './legacy.js';
 import { initIntl, nationOptions, chooseNation, tieText as natTieText, seniorLevel, nextNatMatches, sideLabel } from './intl.js';
 import { natCompName, nationName, natRanking } from './shared/national.js';
 import { stageTable, compDays } from './shared/comp.js';
@@ -33,7 +34,7 @@ function on(id, fn) { const el = document.getElementById(id); if (el) el.addEven
 const NAMES_KEY = 'fta-names', SOUND_KEY = 'fta-sound';
 function setKey(key, val) { try { localStorage.setItem(key, val); return true; } catch { return false; } }
 function fetchKey(key) { try { return localStorage.getItem(key); } catch { return null; } }
-function meta() { return { name: `${S.player.first} ${S.player.last}`, age: S.player.age, club: clubName(S, S.clubId), date: dateText(S.world.date) }; }
+function meta() { return { name: `${S.player.first} ${S.player.last}`, age: S.player.age, club: S.retired ? 'retired' : clubName(S, S.clubId), date: dateText(S.world.date) }; }
 function serialise() { S.rng = rngState(); return JSON.stringify(S); }
 let saving = Promise.resolve();
 function autosave() { if (S && !S.match) { const text = serialise(), m = meta(); saving = saving.then(() => store.save('auto', text, m)).catch(() => say('The game could not be saved on this device.')); } }
@@ -47,6 +48,7 @@ function loadFrom(text) {
   bind(S);
   initLife(S);
   initIntl(S);
+  initRecord(S);
   seedRng(S.rng || 1);
   applyLabels(S.world, S.namesText ? parseNames(S.namesText) : null);
   migrate(S);
@@ -66,6 +68,7 @@ function showNav(show) {
 
 function render() {
   if (!S) return title();
+  if (S.retired) { showNav(false); legacyScreen(); return focusHeading(); }
   if (S.match) { showNav(false); return matchScreen(); }
   if (S.press) { showNav(false); pressScreen(); return focusHeading(); }
   if (talks) { showNav(false); talksScreen(); return focusHeading(); }
@@ -92,7 +95,8 @@ async function title() {
   <div class="actions">${cont}<button id="new">New career</button></div>
   <h3>Load a saved career</h3>
   <div class="actions">${[1, 2, 3].map(n => `<button data-slot="${n}" ${metas[`slot${n}`] ? '' : 'disabled'}>Slot ${n}: ${metas[`slot${n}`] ? esc(metaText(metas[`slot${n}`])) : 'empty'}</button>`).join('')}</div>
-  <div class="actions"><button id="how">How to play</button><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button></div>`;
+  <div class="actions"><button id="how">How to play</button><button id="hall">Hall of fame</button><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button></div>`;
+  on('hall', hallScreen);
   on('cont', async () => { main.innerHTML = '<h2>Loading</h2>'; focusHeading(); loadFrom(await store.load('auto')); render(); });
   on('contold', () => { main.innerHTML = '<h2>Building the new world</h2><p>This takes a moment.</p>'; focusHeading(); setTimeout(() => { loadFrom(oldAuto); setKey('fta-auto-old', oldAuto); try { localStorage.removeItem('fta-auto'); } catch { /* ignore */ } autosave(); render(); }, 30); });
   on('new', createScreen);
@@ -133,6 +137,11 @@ function howScreen() {
   <h3>International football</h3>
   <p>International football is simulated with the Ninety Minutes international system: the windows, the Nations Leagues, qualifying and finals for every confederation, and the youth championships from Under-17 to the Olympics. Your nation's youth sides call you up when you are good enough for your age group; the senior side names its squad when each window opens and a week before a finals tournament. Playing first-team football, good form and a growing reputation all help. While you are away you miss your club's matches.</p>
   <p>If you have a second nationality, choose on the International page which nation to make yourself available for. Youth matches and friendlies do not tie you; your first competitive senior match does. A one-off switch is possible only if you had no more than three competitive caps, all before 21, none at a finals tournament, and three years have passed since the last.</p>
+  <h3>Honours, awards and ageing</h3>
+  <p>Trophies won by a club you played for go on your list of honours: league titles (five league appearances needed), promotions, cups and continental trophies (an appearance in the competition needed), and international tournaments. At the end of each season your league hands out its awards: player of the season, young player of the season, the golden boot, the team of the season, and your club's player of the season. Every December the Golden Crown, a made-up award for the world's best player, is voted on from the past twelve months.</p>
+  <p>From your late twenties your body starts to slow: pace goes first, then stamina and strength, and later your touch. Being professional, eating well and a personal trainer slow it down. Older players get injured more often.</p>
+  <h3>Retirement and your legacy</h3>
+  <p>From 30 (or earlier if you have no contract) you can retire from the Career page or at the end of a season. At 42 you must. Your legacy page records your clubs, statistics, caps, honours and awards, and every retired player goes into the hall of fame on this device, which you can open from the title screen.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -388,8 +397,10 @@ function reviewScreen() {
   ${sr.pos ? `<p>${esc(sr.club)} finished ${ordinal(sr.pos)} in the ${esc(sr.league)}${sr.note ? `: ${esc(sr.note.toLowerCase())}` : ''}.</p>` : ''}
   <dl class="facts">${statsList(sr)}</dl>` : ''}
   ${r.youth && r.youth.apps ? `<h3>Youth side</h3><p>${esc(r.club)} finished ${ordinal(r.youth.pos)} in the ${esc(r.youth.league)}.</p><dl class="facts">${statsList(r.youth)}</dl>` : ''}
+  ${S.endNotes && S.endNotes.length ? `<h3>Honours and awards</h3>${listHtml(S.endNotes)}` : ''}
   <p>Overall rating: ${r.ovrFrom} to ${r.ovrTo}. ${esc(verdict(r))}</p>
-  <div class="actions"><button id="next">Continue to the summer</button></div>`;
+  ${mustRetire(S) ? `<p>At ${S.player.age}, your body tells you it is time.</p><div class="actions"><button id="retire">Retire</button></div>` : `<div class="actions"><button id="next">Continue to the summer</button>${canRetire(S) ? '<button id="retire">Retire</button>' : ''}</div>`}`;
+  on('retire', () => retireConfirm(reviewScreen));
   on('next', () => {
     const pr = checkPromise(S);
     if (pr) addLogText(pr);
@@ -507,7 +518,10 @@ function careerScreen() {
   <h3>Agents</h3>
   ${S.agent ? '<div class="actions"><button id="fire">Part ways with your agent</button></div>' : ''}
   <p>An agent takes a cut of your wages. Better agents get you better terms, more interest from clubs, and can find you a club when the window is open.</p>
-  <ul class="plain">${agents.map((a, i) => `<li><button data-agent="${i}">Hire ${esc(agentText(a))}</button></li>`).join('')}</ul>`;
+  <ul class="plain">${agents.map((a, i) => `<li><button data-agent="${i}">Hire ${esc(agentText(a))}</button></li>`).join('')}</ul>
+  ${honoursHtml()}
+  ${canRetire(S) ? '<h3>Retirement</h3><p>You can hang up your boots whenever you choose.</p><div class="actions"><button id="retire">Retire</button></div>' : ''}`;
+  on('retire', () => retireConfirm(careerScreen));
   hookBids(false);
   on('shop', () => { const t = shopAround(S, false); autosave(); careerScreen(); focusHeading(); say(t); });
   on('newdeal', () => {
@@ -778,6 +792,71 @@ function pressScreen() {
 }
 
 // ---------- News ----------
+
+// ---------- Honours, retirement and the legacy ----------
+
+function clubStatsTable(clubs) {
+  return `<table><caption>Senior career by club</caption><thead><tr><th scope="col">Club</th><th scope="col">Seasons</th><th scope="col">Appearances</th><th scope="col">Goals</th><th scope="col">Assists</th><th scope="col">Expected goals</th><th scope="col">Expected assists</th><th scope="col">Clean sheets</th><th scope="col">Average rating</th></tr></thead><tbody>${clubs.map(c => `<tr><th scope="row">${esc(c.name)}</th><td>${esc(c.from === c.to ? c.from : `${c.from} to ${c.to}`)}</td><td>${c.apps} (${c.starts} starts)</td><td>${c.g}</td><td>${c.ast}</td><td>${Math.round(c.xg * 10) / 10}</td><td>${Math.round(c.xa * 10) / 10}</td><td>${c.cs}</td><td>${c.apps ? (c.rsum / c.apps).toFixed(2) : '-'}</td></tr>`).join('')}</tbody></table>`;
+}
+function honoursHtml() {
+  initRecord(S);
+  const t = careerTotals(S).senior;
+  const clubs = Object.values(S.rec.clubs);
+  const crowns = S.rec.crowns.filter(c => c.rank <= 10);
+  return `<h3>Honours</h3>${S.honours.length ? listHtml(S.honours.map(h => h.text)) : '<p>None yet.</p>'}
+  <h3>Awards</h3>${S.awards.length ? listHtml(S.awards.map(a => a.text)) : '<p>None yet.</p>'}
+  ${crowns.length ? `<p>${esc(AWARD_NAME)} voting: ${esc(crowns.map(c => `${ord(c.rank)} in ${c.y}`).join(', '))}.</p>` : ''}
+  <h3>Career statistics</h3>
+  ${t.apps ? `<p>Senior: ${t.apps} appearances, ${t.g} goals, ${t.ast} assists, average rating ${t.avg}. Best overall rating ${S.rec.peak}, at ${S.rec.peakAge}.</p>${clubStatsTable(clubs)}` : '<p>No senior appearances yet.</p>'}`;
+}
+function retireConfirm(back) {
+  showNav(false);
+  main.innerHTML = `<h2>Retire?</h2><p>This ends your career for good. Your legacy goes into the hall of fame on this device.</p><div class="actions"><button id="yes">Retire now</button><button id="no">Not yet</button></div>`;
+  on('yes', () => {
+    const last = S.player.career[S.player.career.length - 1];
+    if (!last || last.label !== S.label) { const r = seasonReview(S); S.history.push(r); S.player.career.push(r); }
+    retire(S);
+    try { const hall = JSON.parse(fetchKey(HALL_KEY) || '[]'); const e = hallEntry(S); setKey(HALL_KEY, JSON.stringify([...hall.filter(x => x.id !== e.id), e])); } catch { /* ignore */ }
+    autosave(); render();
+  });
+  on('no', () => { if (back === reviewScreen && mustRetire(S)) { reviewScreen(); } else render(); focusHeading(); });
+  focusHeading();
+}
+const HALL_KEY = 'fta-hall';
+function legacyScreen() {
+  const p = S.player, R = S.retired;
+  const t = R.totals.senior;
+  const I = S.intl || { caps: 0, goals: 0, youth: {} };
+  main.innerHTML = `<h2>${esc(fullName(p))}: a legacy</h2>
+  <p>${esc(fullName(p))} retired at ${R.age}, ${esc(R.word)}.</p>
+  <dl class="facts">
+  <dt>Position</dt><dd>${POSITIONS[p.pos].name}</dd>
+  <dt>Nationality</dt><dd>${esc(NATION[p.nat] ? NATION[p.nat].name : p.nat)}${p.nat2 ? ` and ${esc(nationName(p.nat2))}` : ''}</dd>
+  <dt>Senior career</dt><dd>${t.apps} appearances, ${t.g} goals, ${t.ast} assists, expected goals ${t.xg}, expected assists ${t.xa}${t.cs ? `, ${t.cs} clean sheets` : ''}, average rating ${t.avg ?? 'none'}</dd>
+  <dt>Youth football</dt><dd>${R.totals.youth.apps} appearances, ${R.totals.youth.g} goals</dd>
+  <dt>International</dt><dd>${I.caps} ${I.caps === 1 ? 'cap' : 'caps'} and ${I.goals} ${I.goals === 1 ? 'goal' : 'goals'} for ${esc(nationName(R.nation))}</dd>
+  ${Object.entries(I.youth || {}).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v.caps} caps, ${v.goals} goals</dd>`).join('')}
+  <dt>Best overall rating</dt><dd>${R.peak}, at ${R.peakAge}</dd>
+  <dt>Legacy score</dt><dd>${R.score}</dd>
+  </dl>
+  ${clubStatsTable(R.clubs)}
+  <h3>Honours</h3>${S.honours.length ? listHtml(S.honours.map(h => h.text)) : '<p>None.</p>'}
+  <h3>Awards</h3>${S.awards.length ? listHtml(S.awards.map(a => a.text)) : '<p>None.</p>'}
+  <h3>Season by season</h3><ul>${(p.career || []).map(c => `<li>${esc(c.label)}: ${esc(c.srClub || c.club)}, ${c.srApps || 0} first-team appearances, ${c.srG || 0} goals</li>`).join('')}</ul>
+  <div class="actions"><button id="hall">Hall of fame</button><button id="quit">Back to the title screen</button></div>`;
+  on('hall', hallScreen);
+  on('quit', () => { S = null; title(); });
+}
+function hallScreen() {
+  showNav(false);
+  let hall = [];
+  try { hall = JSON.parse(fetchKey(HALL_KEY) || '[]'); } catch { hall = []; }
+  hall.sort((a, b) => b.score - a.score);
+  main.innerHTML = `<h2>Hall of fame</h2>${hall.length ? `<table><caption>Retired players on this device, by legacy score</caption><thead><tr><th scope="col">Player</th><th scope="col">Nation</th><th scope="col">Position</th><th scope="col">Clubs</th><th scope="col">Appearances</th><th scope="col">Goals</th><th scope="col">Caps</th><th scope="col">Honours</th><th scope="col">${esc(AWARD_NAME)}s</th><th scope="col">Legacy</th></tr></thead><tbody>${hall.map(h => `<tr><th scope="row">${esc(h.name)}</th><td>${esc(h.nation)}</td><td>${esc(h.pos)}</td><td>${esc(h.clubs.join(', '))}</td><td>${h.apps}</td><td>${h.goals}</td><td>${h.caps}</td><td>${h.honours}</td><td>${h.crowns}</td><td>${h.score}, ${esc(h.word)}</td></tr>`).join('')}</tbody></table>` : '<p>No retired players yet. Finish a career to add one.</p>'}
+  <div class="actions"><button id="back">Back</button></div>`;
+  on('back', () => { if (S) render(); else title(); });
+  focusHeading();
+}
 
 // ---------- International ----------
 
