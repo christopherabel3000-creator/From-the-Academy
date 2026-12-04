@@ -47,7 +47,7 @@ function seasonAvg(p) {
 function interest(S) {
   const p = S.player;
   const me = clubById(S, S.clubId);
-  return (seasonAvg(p) - 6.4) * 2.5 + (overall(p) - me.str) / 2 + (S.agent ? S.agent.stars * 0.6 : 0) + (S.request ? 2 : 0) + (S.broken ? 1 : 0) + (S.shop ? 2 : 0);
+  return (seasonAvg(p) - 6.4) * 2.5 + (overall(p) - me.str) / 2 + (S.agent ? S.agent.stars * 0.6 : 0) + (S.request ? 2 : 0) + (S.broken ? 1 : 0) + (S.shop ? 2 : 0) + (S.pressInterest || 0) + (p.traits ? (50 - p.traits.loyal) / 25 : 0) + (p.rep || 0) / 25;
 }
 
 // Clubs at home that might buy you: good enough for you to want to go, not so good that you would not play.
@@ -79,6 +79,7 @@ export function openWindow(S, summer) {
   if (!S.contract || S.contract.type !== 'pro' || S.loan || S.nextContract || yearsLeft(S) <= 0 || S.releasedAtEnd) return [];
   const news = [];
   const n = clamp(Math.round(interest(S) / 2.2 + rand() * 1.5 - 0.5), 0, 4);
+  S.pressInterest = 0;
   if (!n) return news;
   const dom = domesticBuyers(S);
   const abroad = summer ? foreignBuyers(S) : [];
@@ -129,6 +130,7 @@ export function shopAround(S, summer) {
 // A transfer request: the club is more willing to sell, but the manager and the fans take it badly.
 export function setRequest(S, on) {
   S.request = on;
+  if (S.player.traits) S.player.traits.loyal = Math.max(0, Math.min(100, S.player.traits.loyal + (on ? -6 : 2)));
   if (on) {
     if (S.mgr) S.mgr.opinion = clamp(S.mgr.opinion - 12, 0, 100);
     S.player.mor = clamp(S.player.mor - 5, 0, 100);

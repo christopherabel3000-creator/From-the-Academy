@@ -4,7 +4,7 @@ A screen-reader-first, single-player football (soccer) career game. You are one 
 
 See [DESIGN.md](DESIGN.md) for the full design.
 
-## Status: Milestone 4 (agents, contracts and transfers)
+## Status: Milestone 5 (life off the pitch)
 
 - Create your player: name, nationality (any of 211 nations), academy country (every country in the Ninety Minutes world), position, preferred foot, starting background (top academy, small local club, late developer) and your academy club (top-level clubs for a top academy, the bottom two levels for a small local club, any club for a late developer).
 - Your academy club comes from that country's real league structure, with fictional clubs in real towns. A twelve-team under-18 league around your club's level, played home and away from August to May.
@@ -29,6 +29,7 @@ See [DESIGN.md](DESIGN.md) for the full design.
 - Contracts with wages that follow your ability and what the club can pay, length, signing bonus, release clause and a promised role; talks where every request makes the next harder, other clubs walk away when their patience runs out, and your own club gives its final word.
 - Market value from ability, age and contract length. Transfer windows mid-season (moves at home, straight away) and in the summer (at home and abroad, from the next season). Bids, your club's answer (release clauses, transfer requests, broken promises and a contract running down all make selling likelier), then personal terms.
 - Asking for a new contract, transfer requests, promises checked at the end of each season, and settling in when you move to a country with another language.
+- Life off the pitch (Milestone 5): money each week (wages, the agent's cut, sponsors, living costs and lifestyle; family help while living at home on little or no wage; debt and selling up), match bonuses for first-team appearances, wins, goals and assists, housing from the family home to a mansion, diet, personal trainer, social life, hobby and car, each with its costs and effects on recovery, growth, injuries, mood and professionalism; reputation, the fans and public image; scandals; sponsorship offers from fictional brands as your name grows; press interviews after big days, bad days, runs on the bench, transfer rumours and scandals; and a personality (professionalism, temperament, ambition, loyalty, ego) shaped by your choices and shown in plain words, with effects on growth, injuries, mood and transfer interest. A Life page brings it together.
 - Real names follow levels, groups and divisions (in closed leagues, real clubs go to their own towns), the feeder clubs, league, cup and continental competition names.
 - Real names: load the Ninety Minutes real names list (`names/real-names.txt`) from the Menu or when starting a career.
 - Autosave, three save slots, and save copy and paste.

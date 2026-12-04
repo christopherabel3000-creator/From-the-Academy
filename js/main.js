@@ -7,6 +7,7 @@ import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickO
 import { parseNames, applyRealNames, applyLabels } from './names.js';
 import { convertOldSave } from './convert.js';
 import * as store from './storage.js';
+import { initLife, LIFE_CHOICES, LIFE_LABELS, allowed, lifeCost, livingCost, familyHelp, acceptSponsor, declineSponsor, answerPress, personality, repWord, fansWord, imageWord } from './life.js';
 import { runToNext, choose, scoreLine } from './match.js';
 import { migrate, summer, negotiate, sign, declineAll, trialMatch, fallback, offerText, contractText, money, PROMISES } from './path.js';
 import { agentList, hireAgent, fireAgent, agentText, myValue, yearsLeft, openWindow, shopAround, setRequest, acceptMove, askNewContract, signRenewal, checkPromise } from './transfers.js';
@@ -40,6 +41,7 @@ function loadFrom(text) {
     S = convertOldSave(data);
   } else S = data;
   bind(S);
+  initLife(S);
   seedRng(S.rng || 1);
   applyLabels(S.world, S.namesText ? parseNames(S.namesText) : null);
   migrate(S);
@@ -49,7 +51,7 @@ const metaText = m => `${m.name}, ${m.age}, ${m.club}, ${m.date}`;
 
 // ---------- Navigation ----------
 
-const PAGES = [['week', 'This week'], ['player', 'Player'], ['career', 'Career'], ['club', 'Club'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
+const PAGES = [['week', 'This week'], ['player', 'Player'], ['career', 'Career'], ['life', 'Life'], ['club', 'Club'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
 function showNav(show) {
   nav.hidden = !show;
   if (!show) { nav.innerHTML = ''; return; }
@@ -60,13 +62,14 @@ function showNav(show) {
 function render() {
   if (!S) return title();
   if (S.match) { showNav(false); return matchScreen(); }
+  if (S.press) { showNav(false); pressScreen(); return focusHeading(); }
   if (talks) { showNav(false); talksScreen(); return focusHeading(); }
   if (S.phase === 'window') { showNav(false); windowScreen(); return focusHeading(); }
   if (S.phase === 'decision') { showNav(false); decisionScreen(); return focusHeading(); }
   if (S.phase === 'trials') { showNav(false); trialsScreen(); return focusHeading(); }
   if (S.phase === 'loan' || S.loanOffers) { showNav(false); loanScreen(); return focusHeading(); }
   showNav(true);
-  ({ week: weekScreen, player: playerScreen, career: careerScreen, club: clubScreen, tables: tablesScreen, news: newsScreen, menu: menuScreen })[page]();
+  ({ week: weekScreen, player: playerScreen, career: careerScreen, life: lifeScreen, club: clubScreen, tables: tablesScreen, news: newsScreen, menu: menuScreen })[page]();
   focusHeading();
 }
 
@@ -119,6 +122,9 @@ function howScreen() {
   <p>The Career page shows your contract, your market value and your savings. An agent takes a cut of your wages; a better agent gets you better terms, more interest from clubs, and can go looking for a club for you when the window is open.</p>
   <p>Transfer windows open mid-season and in the summer. Clubs bid for you, at home and (in the summer) abroad, and your club accepts or turns each bid down. A release clause forces your club's hand. When a bid is accepted you talk terms: ask for a higher wage, a longer or shorter contract, a bigger signing bonus, a release clause, or a promised role. Every request makes the next one harder, and a club that runs out of patience walks away; your own club just gives its final word. You can ask your club for a new contract once a season, or hand in a transfer request, which makes the club more willing to sell but costs you the manager's goodwill.</p>
   <p>A promised role is checked at the end of the season against your first-team starts. If the club breaks its word you are unhappy, and other clubs know it. Moving to a country with a different language takes a few months to settle in.</p>
+  <h3>Life off the pitch</h3>
+  <p>The Life page shows your money each week (wages, your agent's cut, sponsors, and your living costs and lifestyle), your reputation, what the fans think of you, your public image and your personality. Choose your home, diet, personal trainer, social life, hobby and car: a better home, diet and trainer help you recover and grow; a lively social life lifts your mood but costs fitness and can land you in the papers. Under 18 you live with your family or in the club's digs. Run out of money and you will have to sell up.</p>
+  <p>First-team appearances, wins, goals and assists earn match bonuses. As your name grows, sponsors (fictional brands) offer deals. After big performances, bad days, runs on the bench, transfer rumours or a scandal, the press wants a word: your answers move your reputation, the fans, the manager and your personality. Your personality grows from your choices: professional or easily distracted, calm or hot-headed, ambitious, loyal or not, modest or arrogant. A professional grows a little faster and gets injured a little less; an arrogant player takes being dropped harder; a disloyal one draws more interest from other clubs.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -624,6 +630,8 @@ function playerScreen() {
   ${S.nextContract ? `<dt>Next season</dt><dd>${esc(contractText(S, S.nextContract))}</dd>` : ''}
   ${S.releasedAtEnd ? '<dt>Next season</dt><dd>Released in the summer</dd>' : ''}
   <dt>Savings</dt><dd>${money(S, S.player.money || 0)}</dd>
+  <dt>Reputation</dt><dd>${esc(repWord(p.rep || 0))}</dd>
+  <dt>Personality</dt><dd>${esc(personality(p))}</dd>
   <dt>Overall</dt><dd>${o}, ${skillWord(o)} (${o - p.startOvr >= 0 ? '+' : ''}${o - p.startOvr} since you joined)</dd>
   <dt>Fitness</dt><dd>${word.cond(p.cond)}</dd>
   <dt>Mood</dt><dd>${word.mor(p.mor)}</dd>
@@ -697,6 +705,66 @@ function tablesScreen() {
   ${conts.length ? conts.map(c => `<h4>${esc(c.name)}${c.done && c.winner ? `: won by ${esc(c.winner)}` : ''}</h4>${c.log.length ? `<ul>${c.log.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Not started.</p>'}`).join('') : '<p>None running.</p>'}`;
   document.getElementById('tcountry').addEventListener('change', e => { tableCountry = e.target.value; tableSel = 0; tablesScreen(); document.getElementById('tcountry').focus(); });
   document.getElementById('tsel').addEventListener('change', e => { tableSel = +e.target.value; tablesScreen(); document.getElementById('tsel').focus(); });
+}
+
+// ---------- Life off the pitch ----------
+
+function lifeScreen() {
+  initLife(S);
+  const p = S.player;
+  const wage = S.contract && S.contract.wage ? S.contract.wage : 0;
+  const cut = S.agent ? Math.round(wage * S.agent.fee / 100) : 0;
+  const spons = S.sponsors.reduce((s2, x) => s2 + x.weekly, 0);
+  const help = familyHelp(S);
+  const cost = lifeCost(S);
+  const net = wage - cut + spons - cost + help;
+  const per = annualView() ? 'a year' : 'a week';
+  const m = n => money(S, annualView() ? n * 52 : n);
+  main.innerHTML = `<h2>Life</h2>
+  <h3>You</h3>
+  <dl class="facts">
+  <dt>Reputation</dt><dd>${esc(repWord(p.rep))}</dd>
+  <dt>The fans</dt><dd>${esc(fansWord(p.fans))}</dd>
+  <dt>Public image</dt><dd>${esc(imageWord(p.image))}</dd>
+  <dt>Personality</dt><dd>${esc(personality(p))}</dd>
+  </dl>
+  <h3>Money, ${per}</h3>
+  <dl class="facts">
+  <dt>Wages</dt><dd>${esc(m(wage))}</dd>
+  ${cut ? `<dt>Agent's cut</dt><dd>minus ${esc(m(cut))}</dd>` : ''}
+  ${spons ? `<dt>Sponsors</dt><dd>${esc(m(spons))}</dd>` : ''}
+  <dt>Living costs and lifestyle</dt><dd>minus ${esc(m(cost))}</dd>
+  ${help ? `<dt>Your family covers</dt><dd>${esc(m(help))}</dd>` : ''}
+  <dt>${net >= 0 ? 'Left over' : 'Short by'}</dt><dd>${esc(m(Math.abs(net)))}</dd>
+  <dt>Savings</dt><dd>${esc(money(S, p.money || 0))}</dd>
+  </dl>
+  <p>First-team appearances, wins, goals and assists also earn match bonuses.</p>
+  <h3>Your lifestyle</h3>
+  ${Object.entries(LIFE_CHOICES).map(([k, T]) => `<label for="life-${k}">${LIFE_LABELS[k]}</label><select id="life-${k}">${Object.entries(T).map(([key, x]) => `<option value="${key}" ${S.life[k] === key ? 'selected' : ''} ${allowed(S, k, key) ? '' : 'disabled'}>${esc(x.name)}${x.cost ? `, ${esc(m(x.cost))} ${per}` : ''}</option>`).join('')}</select>`).join('')}
+  <p>A better home, diet and personal trainer help you recover and grow. A lively social life lifts your mood but costs fitness and can end up in the papers. Under 18 you live with your family or in the club's digs. Basic living costs: ${esc(m(livingCost(S)))} ${per}.</p>
+  <h3>Sponsors</h3>
+  ${S.sponsorOffers.length ? `<ul class="plain">${S.sponsorOffers.map((o, i) => `<li>${esc(o.brand)} offer ${esc(o.what)}: ${esc(m(o.weekly))} ${per} for ${Math.round(o.weeks / 52)} ${o.weeks >= 104 ? 'years' : 'year'}. <button data-spon="${i}">Accept</button> <button data-nospon="${i}">Decline</button></li>`).join('')}</ul>` : ''}
+  ${S.sponsors.length ? `<ul class="plain">${S.sponsors.map(x => `<li>${esc(x.brand)}, ${esc(x.what)}: ${esc(m(x.weekly))} ${per}, ${Math.ceil(x.weeks / 4.3)} months left</li>`).join('')}</ul>` : '<p>No sponsorship deals yet. They come as your name grows.</p>'}`;
+  Object.keys(LIFE_CHOICES).forEach(k => document.getElementById(`life-${k}`).addEventListener('change', e => {
+    S.life[k] = e.target.value; autosave(); say(`${LIFE_LABELS[k]}: ${LIFE_CHOICES[k][e.target.value].name}.`);
+    const before = document.activeElement && document.activeElement.id; lifeScreen(); if (before) { const el = document.getElementById(before); if (el) el.focus(); }
+  }));
+  main.querySelectorAll('[data-spon]').forEach(b => b.addEventListener('click', () => { const t = acceptSponsor(S, +b.dataset.spon); addLogText(t); autosave(); lifeScreen(); focusHeading(); say(t); }));
+  main.querySelectorAll('[data-nospon]').forEach(b => b.addEventListener('click', () => { const t = declineSponsor(S, +b.dataset.nospon); autosave(); lifeScreen(); focusHeading(); say(t); }));
+}
+function annualView() { return S.home === 'USA' || S.home === 'CAN'; }
+
+function pressScreen() {
+  const P = S.press;
+  main.innerHTML = `<h2>The press</h2>
+  <p>${esc(P.q.q)}</p>
+  <div class="choices" role="group" aria-label="Your answer">${P.q.a.map((a, i) => `<button data-ans="${i}">${esc(a.t)}</button>`).join('')}</div>`;
+  main.querySelectorAll('[data-ans]').forEach(b => b.addEventListener('click', () => {
+    const t = answerPress(S, +b.dataset.ans);
+    weekReport = (weekReport || '') + `<h3>The press</h3><p>${esc(t)}</p>`;
+    autosave();
+    render();
+  }));
 }
 
 // ---------- News ----------

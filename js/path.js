@@ -13,7 +13,7 @@ const POUND = new Set(['ENG', 'SCO', 'WAL', 'NIR']);
 const EURO = new Set(['ESP', 'GER', 'ITA', 'FRA', 'POR', 'BEL', 'NED', 'AUT', 'GRE', 'IRL', 'FIN', 'SVK', 'SVN', 'EST', 'LVA', 'LTU', 'LUX', 'MLT', 'CYP', 'CRO']);
 export function money(S, n) {
   const sym = POUND.has(S.home) ? '£' : EURO.has(S.home) ? '€' : '$';
-  return `${sym}${Math.round(n).toLocaleString('en-GB')}`;
+  return `${n < 0 ? 'minus ' : ''}${sym}${Math.abs(Math.round(n)).toLocaleString('en-GB')}`;
 }
 // Wages are quoted by the week, except in North America, where salaries are quoted by the year.
 export const annual = S => S.home === 'USA' || S.home === 'CAN';

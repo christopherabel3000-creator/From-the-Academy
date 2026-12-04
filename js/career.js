@@ -8,6 +8,7 @@ import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
 import { createWorld, stepDay, findMatch, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
   parseKey, homeOf, bind, CFG, dayOf } from './game.js';
 import { applyRealNames, parseNames } from './names.js';
+import { initLife, lifeWeek, growthMult, injuryMult, afterFirstTeamMatch, pressAfterMatch, pressAbout } from './life.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -51,6 +52,7 @@ export function newCareer(opts) {
     status: 'schoolboy', contract: null, ft: false, loan: null,
   };
   bind(S);
+  initLife(S);
   if (S.namesText && !opts.namesApplied) applyRealNames(S.world, parseNames(S.namesText));
   const p = S.player;
   p.money = 0;
@@ -191,7 +193,8 @@ export function playWeek(S, plan) {
   S.plan = { ...plan };
   const rep = [];
   const lvl = levelOf(S, S.clubId);
-  const coaching = BACKGROUNDS[p.bg].coaching * (lvl === 0 ? 1.04 : 1) * (S.ft ? 1.04 : 1);
+  initLife(S);
+  const coaching = BACKGROUNDS[p.bg].coaching * (lvl === 0 ? 1.04 : 1) * (S.ft ? 1.04 : 1) * growthMult(S);
   const before = overall(p);
   if (p.inj > 0) {
     p.inj--;
@@ -205,7 +208,7 @@ export function playWeek(S, plan) {
     p.opinion = clamp(p.opinion + opDelta, 0, 100);
     if (S.ft) S.mgr.opinion = clamp(S.mgr.opinion + opDelta * 0.6, 0, 100);
     if (S.loan) S.loan.opinion = clamp(S.loan.opinion + opDelta * 0.6, 0, 100);
-    let risk = I.inj + (p.cond < 60 ? 0.02 : 0);
+    let risk = (I.inj + (p.cond < 60 ? 0.02 : 0)) * injuryMult(S);
     if (plan.free === 'extra') { p.cond = clamp(p.cond - 6, 0, 100); risk += 0.006; p.opinion = clamp(p.opinion + 0.5, 0, 100); }
     if (chance(risk)) { const n = injure(p); rep.push(`Injury: you pick up ${n} in training. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured in training: ${n}.`); }
   }
@@ -224,9 +227,10 @@ export function playWeek(S, plan) {
   if (after > before) rep.push(`Your overall rating is up to ${after}.`);
   S.playedLast = false;
   payWeek(S);
+  lifeWeek(S).forEach(t => { rep.push(t); addLog(S, t); });
   p.settlePen = S.settle > 1 ? 3 : 0;
   if (S.settle > 0) { S.settle--; p.mor = clamp(p.mor - 0.4, 0, 100); if (!S.settle) { rep.push('You feel settled in your new country now.'); addLog(S, 'Settled in.'); } }
-  if (!S.windowOpened && loanWindowOpen(S)) { S.windowOpened = true; const news = openWindow(S, false); news.forEach(t => { rep.push(t); addLog(S, t); }); if (news.length) rep.push('The transfer window is open. See the Career page.'); }
+  if (!S.windowOpened && loanWindowOpen(S)) { S.windowOpened = true; const news = openWindow(S, false); news.forEach(t => { rep.push(t); addLog(S, t); }); if (news.length) { rep.push('The transfer window is open. See the Career page.'); if (p.rep >= 8 && !S.press) S.press = pressAbout(S, 'rumour'); } }
   if (S.windowOpened && !loanWindowOpen(S) && S.bids && S.bids.length) { S.bids = []; rep.push('The transfer window has closed.'); }
   if (proDecisionDue(S)) { const t = startProDecision(S); rep.push(t); addLog(S, t); }
   if (!S.midCheck && seasonFraction(S) >= 0.5) { S.midCheck = true; const t = firstTeamCheck(S); if (t) { rep.push(t); addLog(S, t); } }
@@ -268,6 +272,8 @@ function ourMatch(S, d) {
       // Managers rotate in the early cup rounds: a young player has a better chance there.
       const cupBoost = m.kind === 'cup' && !/final|semi/i.test(m.label) ? 3 : 0;
       const sel = p.inj > 0 ? { role: 'out', note: '' } : pickRole(seniorScore(S) + cupBoost - R.r, R, 6);
+      S.benchRun = sel.role === 'start' ? 0 : (S.benchRun || 0) + 1;
+      if (sel.role !== 'start' && p.traits && p.traits.ego > 55) p.mor = clamp(p.mor - (p.traits.ego - 55) / 15, 0, 100);
       if (sel.role === 'out') {
         S.missedSr = (S.missedSr || 0) + 1;
         if (p.inj === 0) S.weekNotes.push(`${clubName(S, sc)}, ${m.label}, against ${clubName(S, m.hk === sc ? m.ak : m.hk)}: you are not in the matchday squad.`);
@@ -370,6 +376,12 @@ export function afterMatch(S) {
     const who = senior ? `Manager ${S.loan ? S.loan.mgr : S.mgr.name}` : `Coach ${S.coach}`;
     report.push(`${who}: ${coachSays(st, m.coach, P.role)}`);
     if (senior && !S.loan && !S.debut) { S.debut = true; report.push('Your first-team debut!'); addLog(S, `First-team debut for ${clubName(S, P.clubId)}.`); }
+    if (senior) {
+      const big = P.kind === 'cont' || /final|semi/i.test(P.label);
+      const bonus = afterFirstTeamMatch(S, st, { level: levelOf(S, P.clubId), big, won: us > them });
+      if (bonus > 0) report.push(`Match bonus: ${bonusText(S, bonus)}.`);
+      S.press = pressAfterMatch(S, st, { benchRun: S.benchRun || 0, bigNext: false });
+    }
     if (chance(0.012 + (senior ? 0.006 : 0) + (p.cond < 50 ? 0.03 : 0))) { const n = injure(p); report.push(`You come off with ${n}. Out for about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'}.`); addLog(S, `Injured in a match: ${n}.`); }
   }
   if (Math.sign(us - them) !== 0) p.mor = clamp(p.mor + Math.sign(us - them) * 1.5, 0, 100);
@@ -393,6 +405,8 @@ export function knockoutNote(S) {
   if (r.pens) t += `${r.winner === 0 ? n(F.hk) : n(F.ak)} win ${Math.max(...r.pens)}-${Math.min(...r.pens)} on penalties.`;
   return t.trim();
 }
+
+function bonusText(S, n) { const sym = ['ENG', 'SCO', 'WAL', 'NIR'].includes(S.home) ? '£' : ['ESP', 'GER', 'ITA', 'FRA', 'POR', 'BEL', 'NED', 'AUT', 'GRE', 'IRL', 'FIN', 'SVK', 'SVN', 'EST', 'LVA', 'LTU', 'LUX', 'MLT', 'CYP', 'CRO'].includes(S.home) ? '€' : '$'; return `${sym}${Math.round(n).toLocaleString('en-GB')}`; }
 
 function statLine(st) {
   const bits = [`${st.min} minutes`];
@@ -435,7 +449,12 @@ export function skipToPreseason(S) {
   if (!target) return;
   const sc = seniorClub(S);
   // A cup or continental tie inside the break stops the rest there.
-  while (S.world.date < target && !(sc && findMatch(S, sc, S.world.date + 1))) { stepDay(S, S.world.date + 1); playYouthDay(S, S.world.date); }
+  let days = 0;
+  while (S.world.date < target && !(sc && findMatch(S, sc, S.world.date + 1))) {
+    stepDay(S, S.world.date + 1); playYouthDay(S, S.world.date);
+    // Wages are paid and bills come in through the break.
+    if (++days % 7 === 0) { payWeek(S); lifeWeek(S); }
+  }
   S.weekEnd = S.world.date;
   S.player.cond = 100;
   S.player.inj = 0;
