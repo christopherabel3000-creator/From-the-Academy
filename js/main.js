@@ -110,7 +110,7 @@ function howScreen() {
 function createScreen() {
   const nations = NATIONS.slice().sort((a, b) => a.name.localeCompare(b.name));
   const nm = randomName('ENG');
-  const names = fetchKey(NAMES_KEY);
+  let names = fetchKey(NAMES_KEY);
   main.innerHTML = `<h2>Create your player</h2>
   <form id="create">
   <label for="first">First name</label><input type="text" id="first" value="${esc(nm.first)}" autocomplete="off" required>
@@ -123,14 +123,19 @@ function createScreen() {
   <fieldset><legend>Starting background</legend>
   ${Object.entries(BACKGROUNDS).map(([k, b], i) => `<label class="radio"><input type="radio" name="bg" value="${k}" ${i === 0 ? 'checked' : ''}>${b.name}<span class="hint">${b.blurb}</span></label>`).join('')}
   </fieldset>
-  ${names ? `<label class="radio"><input type="checkbox" id="usenames" checked>Use the real names list you loaded</label>` : ''}
+  <fieldset><legend>Real names</legend>
+  <div id="namesbox">${names ? `<label class="radio"><input type="checkbox" id="usenames" checked>Use the real names list you loaded</label>` : '<p>Made-up names. Load a names list to use real clubs.</p>'}</div>
+  <label for="namesfile">Choose a names list file</label><input type="file" id="namesfile" accept=".txt,text/plain">
+  <label for="namestext">Or paste a names list</label><textarea id="namestext" rows="2"></textarea>
+  <div class="actions"><button type="button" id="loadnames">Load names list</button></div>
+  </fieldset>
   <label for="club">Academy club</label><select id="club"></select>
   <div class="actions"><button type="submit">Start my career</button><button type="button" id="back">Back</button></div>
   </form>`;
   const nat = document.getElementById('nat'), country = document.getElementById('country');
   const clubSel = document.getElementById('club');
   let world = null;
-  const parsedNames = names ? parseNames(names) : null;
+  let parsedNames = names ? parseNames(names) : null;
   const useNames = () => { const u = document.getElementById('usenames'); return !!(u && u.checked); };
   // The country is built here so you can see and choose its clubs.
   const buildWorld = () => { seedRng((Date.now() ^ (Math.random() * 1e9)) >>> 0); world = buildCountry(country.value); fillClubs(); };
@@ -144,7 +149,20 @@ function createScreen() {
   nat.addEventListener('change', () => { if (hasLeagues(nat.value) && country.value !== nat.value) { country.value = nat.value; buildWorld(); } });
   country.addEventListener('change', buildWorld);
   main.querySelectorAll('input[name=bg]').forEach(r => r.addEventListener('change', fillClubs));
-  const u = document.getElementById('usenames'); if (u) u.addEventListener('change', fillClubs);
+  const hookNames = () => { const u = document.getElementById('usenames'); if (u) u.addEventListener('change', fillClubs); };
+  hookNames();
+  on('loadnames', async () => {
+    const f = document.getElementById('namesfile').files[0];
+    const text = f ? await f.text() : document.getElementById('namestext').value;
+    const parsed = parseNames(text);
+    if (!Object.keys(parsed).length) { say('No names found in that list.'); return; }
+    names = text; parsedNames = parsed;
+    store(NAMES_KEY, text);
+    document.getElementById('namesbox').innerHTML = '<label class="radio"><input type="checkbox" id="usenames" checked>Use the real names list you loaded</label>';
+    hookNames();
+    fillClubs();
+    say('Names loaded. The club list now uses real names.');
+  });
   buildWorld();
   on('rnd', () => { const r = randomName(nat.value); document.getElementById('first').value = r.first; document.getElementById('last').value = r.last; say(`${r.first} ${r.last}`); });
   on('back', title);
