@@ -3,10 +3,11 @@ import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
 import { NATIONS, NATION, ACADEMY_COUNTRIES, hasLeagues, randomName, parseNames, applyNames, buildCountry } from './world.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
-import { newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club, upgradeSave, seniorClub, groupOf, seniorTable, loanWindowOpen, askLoan, takeLoan, summerLoan, seasonLabel, clubById } from './career.js';
+import { moveNow, newCareer, clubChoices, changeClub, playWeek, kickOff, afterMatch, seasonReview, verdict, nextSeason, table, clubName, myFixture, dateText, club, upgradeSave, seniorClub, groupOf, seniorTable, loanWindowOpen, askLoan, takeLoan, summerLoan, seasonLabel, clubById } from './career.js';
 import { clubSchedule, groupName } from './senior.js';
 import { runToNext, choose, scoreLine } from './match.js';
-import { migrate, summer, askForMore, sign, declineAll, trialMatch, fallback, offerText, contractText, money } from './path.js';
+import { migrate, summer, negotiate, sign, declineAll, trialMatch, fallback, offerText, contractText, money, PROMISES } from './path.js';
+import { agentList, hireAgent, fireAgent, agentText, myValue, yearsLeft, openWindow, shopAround, setRequest, acceptMove, askNewContract, signRenewal, checkPromise } from './transfers.js';
 
 const main = document.getElementById('main');
 const nav = document.getElementById('nav');
@@ -44,7 +45,7 @@ function slotLabel(n) {
 
 // ---------- Navigation ----------
 
-const PAGES = [['week', 'This week'], ['player', 'Player'], ['club', 'Club'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
+const PAGES = [['week', 'This week'], ['player', 'Player'], ['career', 'Career'], ['club', 'Club'], ['tables', 'Tables'], ['news', 'News'], ['menu', 'Menu']];
 function showNav(show) {
   nav.hidden = !show;
   if (!show) { nav.innerHTML = ''; return; }
@@ -56,11 +57,13 @@ function render() {
   if (!S) return title();
   if (S.match) { showNav(false); return matchScreen(); }
   if (!S.clubChosen) { showNav(false); clubPickScreen(); return focusHeading(); }
+  if (talks) { showNav(false); talksScreen(); return focusHeading(); }
+  if (S.phase === 'window') { showNav(false); windowScreen(); return focusHeading(); }
   if (S.phase === 'decision') { showNav(false); decisionScreen(); return focusHeading(); }
   if (S.phase === 'trials') { showNav(false); trialsScreen(); return focusHeading(); }
   if (S.phase === 'loan' || S.loanOffers) { showNav(false); loanScreen(); return focusHeading(); }
   showNav(true);
-  ({ week: weekScreen, player: playerScreen, club: clubScreen, tables: tablesScreen, news: newsScreen, menu: menuScreen })[page]();
+  ({ week: weekScreen, player: playerScreen, career: careerScreen, club: clubScreen, tables: tablesScreen, news: newsScreen, menu: menuScreen })[page]();
   focusHeading();
 }
 
@@ -104,6 +107,10 @@ function howScreen() {
   <p>Your club's first team plays in the real league system of your country, on its real calendar, against every other club, with promotion and relegation (and play-offs where the level has them). When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every league.</p>
   <h3>Loans</h3>
   <p>In the mid-season window you can ask to go out on loan to finish the season with another club. A manager who sees you as a regular will say no. In the summer the club may suggest a season-long loan. Playing well on loan raises your own manager's opinion of you when you return.</p>
+  <h3>Agents, contracts and transfers</h3>
+  <p>The Career page shows your contract, your market value and your savings. An agent takes a cut of your wages; a better agent gets you better terms, more interest from clubs, and can go looking for a club for you when the window is open.</p>
+  <p>Transfer windows open mid-season and in the summer. Clubs bid for you, at home and (in the summer) abroad, and your club accepts or turns each bid down. A release clause forces your club's hand. When a bid is accepted you talk terms: ask for a higher wage, a longer or shorter contract, a bigger signing bonus, a release clause, or a promised role. Every request makes the next one harder, and a club that runs out of patience walks away; your own club just gives its final word. You can ask your club for a new contract once a season, or hand in a transfer request, which makes the club more willing to sell but costs you the manager's goodwill.</p>
+  <p>A promised role is checked at the end of the season against your first-team starts. If the club breaks its word you are unhappy, and other clubs know it. Moving to a country with a different language takes a few months to settle in.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -354,6 +361,8 @@ function reviewScreen() {
   <p>Overall rating: ${r.ovrFrom} to ${r.ovrTo}. ${esc(verdict(r))}</p>
   <div class="actions"><button id="next">Continue to the summer</button></div>`;
   on('next', () => {
+    const pr = checkPromise(S);
+    if (pr) addLogText(pr);
     const t = summer(S);
     if (t) { summerNote = t; autosave(); render(); return; }
     startNext();
@@ -363,6 +372,11 @@ function reviewScreen() {
 let summerNote = '';
 // Into the next season, once the summer's business is done (contracts, then a possible loan).
 function startNext() {
+  if (!S.windowDone) {
+    S.windowDone = true;
+    windowNews = openWindow(S, true);
+    if (S.bids && S.bids.length) { S.phase = 'window'; autosave(); render(); return; }
+  }
   if (!S.summerLoanDone) {
     S.summerLoanDone = true;
     if (summerLoan(S)) { autosave(); render(); return; }
@@ -370,6 +384,7 @@ function startNext() {
   const from = club(S).name;
   const news = nextSeason(S);
   S.summerLoanDone = false;
+  S.windowDone = false;
   const to = club(S).name;
   weekReport = `<h2>A new season</h2>${news.length ? `<ul>${news.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}<p>You are ${S.player.age}. ${esc(contractText(S, S.contract))}.${from !== to ? ` A fresh start at ${esc(to)}.` : ''}${S.loan ? ` This season you are on loan at ${esc(clubName(S, S.loan.clubId))}.` : ''}${S.ft && !S.loan ? ' You are in the first-team squad.' : ''}</p>`;
   summerNote = '';
@@ -377,6 +392,103 @@ function startNext() {
   render();
 }
 function afterBusiness() { if (S.seasonOver && !S.phase) startNext(); else { autosave(); render(); } }
+
+// ---------- Transfers and contract talks ----------
+
+let windowNews = [];
+let talks = null; // { offer, sign(), back(), then() }
+
+function bidsHtml() {
+  const bids = S.bids || [];
+  return bids.length ? `<ul class="plain">${bids.map((b, i) => `<li>${esc(b.clubName)}${b.abroadName ? ` (${esc(b.abroadName)})` : ''}: bid ${esc(money(S, b.fee))}, ${b.accepted ? (b.offer && !b.offer.gone ? `accepted. <button data-terms="${i}">Talk terms with ${esc(b.clubName)}</button>` : 'accepted, but they have walked away.') : 'turned down by your club.'}</li>`).join('')}</ul>` : '<p>No bids so far.</p>';
+}
+function hookBids(summerTime) {
+  main.querySelectorAll('[data-terms]').forEach(btn => btn.addEventListener('click', () => {
+    const b = S.bids[+btn.dataset.terms];
+    talks = {
+      offer: b.offer,
+      sign: () => {
+        if (summerTime) { const t = acceptMove(S, b); addLogText(t); S.phase = null; say(t); }
+        else { const t = moveNow(S, b); say(t); weekReport = `<h2>Transfer</h2><p>${esc(t)}</p>`; page = 'week'; }
+      },
+      back: () => {},
+      then: summerTime ? afterBusiness : () => { autosave(); render(); },
+    };
+    render();
+  }));
+}
+
+function windowScreen() {
+  main.innerHTML = `<h2>The summer transfer window</h2>
+  ${windowNews.length ? `<ul>${windowNews.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+  <h3>Bids</h3>${bidsHtml()}
+  <div class="actions">${S.agent && !S.shopDone ? '<button id="shop">Ask your agent to find a club</button>' : ''}<button id="done">Close the window and stay</button></div>`;
+  hookBids(true);
+  on('shop', () => { const t = shopAround(S, true); windowNews = [t]; autosave(); windowScreen(); focusHeading(); });
+  on('done', () => { S.phase = null; S.bids = []; S.foreign = null; startNext(); });
+}
+
+function talksScreen() {
+  const o = talks.offer;
+  const done = o.gone;
+  main.innerHTML = `<h2>Contract talks</h2>
+  <p>${esc(offerText(S, o))}.</p>
+  ${S.agent ? `<p>Your agent, ${esc(S.agent.name)}, is in the room.</p>` : ''}
+  ${done ? '<p>They have withdrawn the offer.</p>' : `<div class="actions"><button id="tsign">Sign</button></div>
+  ${o.patience > 0 && o.type === 'pro' ? `<div class="actions">
+  <button data-n="wage">Ask for a higher wage</button>
+  <button data-n="years">Ask for a longer contract</button>
+  ${o.years > 1 ? '<button data-n="shorter">Ask for a shorter contract</button>' : ''}
+  <button data-n="bonus">Ask for a bigger signing bonus</button>
+  ${o.clause ? '' : '<button data-n="clause">Ask for a release clause</button>'}
+  ${o.promise === 'star' ? '' : `<button data-n="promise">Ask to be promised the role of ${PROMISES[{ null: 'rotation', rotation: 'key', key: 'star' }[o.promise] || 'star']}</button>`}
+  </div>` : o.type === 'pro' ? '<p>This is their final offer.</p>' : ''}`}
+  <div class="actions"><button id="tback">${done ? 'Back' : 'Walk away for now'}</button></div>`;
+  on('tsign', () => { const T = talks; talks = null; T.sign(); T.then(); });
+  on('tback', () => { const T = talks; talks = null; T.back(); autosave(); render(); });
+  main.querySelectorAll('[data-n]').forEach(b => b.addEventListener('click', () => {
+    const r = negotiate(S, o, b.dataset.n);
+    autosave();
+    talksScreen();
+    say(r.text);
+    const sgn = document.getElementById('tsign'); if (sgn) sgn.focus(); else focusHeading();
+  }));
+}
+
+function careerScreen() {
+  const p = S.player;
+  const pro = S.contract && S.contract.type === 'pro';
+  const windowOpen = !S.seasonOver && loanWindowOpen(S);
+  const agents = agentList(S);
+  main.innerHTML = `<h2>Career</h2>
+  <dl class="facts">
+  <dt>Contract</dt><dd>${esc(contractText(S, S.contract))}</dd>
+  ${pro ? `<dt>Seasons left</dt><dd>${yearsLeft(S)}</dd><dt>Market value</dt><dd>${esc(money(S, myValue(S)))}</dd>` : ''}
+  <dt>Savings</dt><dd>${esc(money(S, p.money || 0))}</dd>
+  <dt>Agent</dt><dd>${S.agent ? esc(agentText(S.agent)) : 'None'}</dd>
+  ${S.request ? '<dt>Transfer request</dt><dd>In</dd>' : ''}
+  ${S.broken ? '<dt>Promise</dt><dd>Broken by the club</dd>' : ''}
+  ${S.settle > 0 ? '<dt>Settling in</dt><dd>Still adjusting to the new country</dd>' : ''}
+  </dl>
+  ${pro ? `<h3>Transfer window</h3>
+  ${windowOpen ? `<p>The mid-season window is open.</p>${bidsHtml()}${S.agent && !S.shopDone && !S.loan ? '<div class="actions"><button id="shop">Ask your agent to find a club</button></div>' : ''}` : '<p>The window is shut. It opens mid-season and in the summer.</p>'}
+  <h3>Your club</h3>
+  <div class="actions"><button id="newdeal">Ask for a new contract</button><button id="req">${S.request ? 'Withdraw your transfer request' : 'Hand in a transfer request'}</button></div>` : ''}
+  <h3>Agents</h3>
+  ${S.agent ? '<div class="actions"><button id="fire">Part ways with your agent</button></div>' : ''}
+  <p>An agent takes a cut of your wages. Better agents get you better terms, more interest from clubs, and can find you a club when the window is open.</p>
+  <ul class="plain">${agents.map((a, i) => `<li><button data-agent="${i}">Hire ${esc(agentText(a))}</button></li>`).join('')}</ul>`;
+  hookBids(false);
+  on('shop', () => { const t = shopAround(S, false); autosave(); careerScreen(); focusHeading(); say(t); });
+  on('newdeal', () => {
+    const r = askNewContract(S);
+    if (r.offer) { talks = { offer: r.offer, sign: () => { const t = signRenewal(S, r.offer); addLogText(t); say(t); }, back: () => {}, then: () => { autosave(); render(); } }; autosave(); render(); say(r.text); return; }
+    autosave(); careerScreen(); focusHeading(); say(r.text);
+  });
+  on('req', () => { const t = setRequest(S, !S.request); addLogText(t); autosave(); careerScreen(); focusHeading(); say(t); });
+  on('fire', () => { const t = fireAgent(S); addLogText(t); autosave(); careerScreen(); focusHeading(); say(t); });
+  main.querySelectorAll('[data-agent]').forEach(b => b.addEventListener('click', () => { const t = hireAgent(S, +b.dataset.agent); addLogText(t); autosave(); careerScreen(); focusHeading(); say(t); }));
+}
 
 // ---------- Loans ----------
 
@@ -415,7 +527,7 @@ function decisionScreen() {
   ${intro ? `<p>${esc(intro)}</p>` : ''}
   ${offers.length ? `<p>${offers.length === 1 ? 'You have one offer.' : `You have ${offers.length} offers.`}</p>
   <ul class="plain">${offers.map((o, i) => `<li><p>${esc(offerText(S, o))}${o.clubId === S.clubId ? ' (your club)' : ''}.</p>
-  <div class="actions"><button data-sign="${i}">Sign</button>${o.asked || o.type === 'scholar' ? '' : `<button data-ask="${i}">Ask for more</button>`}</div></li>`).join('')}</ul>`
+  <div class="actions"><button data-sign="${i}">Sign</button>${o.type === 'scholar' ? '' : `<button data-ask="${i}">Negotiate</button>`}</div></li>`).join('')}</ul>`
   : '<p>No club has made you an offer.</p>'}
   <div class="actions"><button id="decline">${offers.length ? 'Turn them all down' : 'Continue'}</button></div>`;
   main.querySelectorAll('[data-sign]').forEach(b => b.addEventListener('click', () => {
@@ -428,11 +540,9 @@ function decisionScreen() {
     say(`Signed with ${club(S) && o.clubId === S.clubId ? club(S).name : t.split(':')[0]}.`);
   }));
   main.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', () => {
-    const r = askForMore(S, offers[+b.dataset.ask]);
-    autosave();
-    decisionScreen();
-    say(r.text);
-    const btn = main.querySelector(`[data-sign="${b.dataset.ask}"]`); if (btn) btn.focus();
+    const o = offers[+b.dataset.ask];
+    talks = { offer: o, sign: () => { const t = offerText(S, o); sign(S, o); addLogText(`Signed: ${t}.`); summerNote = ''; }, back: () => {}, then: afterBusiness };
+    render();
   }));
   on('decline', () => {
     declineAll(S);

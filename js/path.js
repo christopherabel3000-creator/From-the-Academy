@@ -33,10 +33,15 @@ export function migrate(S) {
 }
 
 function scholarWage(c) { return c.level === 0 ? 130 : c.level <= 1 ? 110 : 90; }
-function proWage(c, ovr, age) {
-  const y = bar(c, age);
-  return Math.max(60, Math.round(60 * Math.exp((c.str - 40) / 14) * clamp(1 + (ovr - y) / 25, 0.6, 1.8) / 10) * 10);
+// Wages: what a player of this level is worth, capped by what the club can pay; young players earn less.
+export function marketWage(c, ovr, age) {
+  const worth = 300 * Math.exp((ovr - 40) / 7);
+  const cap = 300 * Math.exp((c.str - 40) / 7) * 1.3;
+  const young = age <= 18 ? 0.4 : age === 19 ? 0.5 : age === 20 ? 0.65 : age === 21 ? 0.8 : 1;
+  return Math.max(60, Math.round(Math.min(worth, cap) * young / 10) * 10);
 }
+function proWage(c, ovr, age) { return marketWage(c, ovr, age); }
+const agentStars = S => (S.agent ? S.agent.stars : 0);
 
 // How the club sees you: ability against its youth level, the coach's opinion, form and (for a scholarship) school.
 function standing(S, c, kind) {
@@ -47,10 +52,56 @@ function standing(S, c, kind) {
   return s;
 }
 
-function makeOffer(S, c, kind, st) {
+export function makeOffer(S, c, kind, st, extra = {}) {
   const p = S.player;
-  if (kind === 'scholar') return { clubId: c.id, type: 'scholar', wage: scholarWage(c), years: 2, st, asked: false };
-  return { clubId: c.id, type: 'pro', wage: proWage(c, overall(p), p.age + 1), years: st > 4 ? 3 : 2, st, asked: false };
+  if (kind === 'scholar') return { clubId: c.id, type: 'scholar', wage: scholarWage(c), years: 2, st, asked: false, patience: 0 };
+  const wage = Math.round(proWage(c, overall(p), p.age + 1) * (1 + 0.04 * agentStars(S)) * (0.9 + clamp(st, -3, 6) / 30) / 10) * 10;
+  return {
+    clubId: c.id, type: 'pro', wage, years: p.age >= 30 ? 1 + (st > 3 ? 1 : 0) : st > 4 ? 4 : st > 1 ? 3 : 2, st,
+    bonus: Math.round(wage * (2 + rand() * 6) / 10) * 10, clause: null, promise: null, asks: 0, patience: 3, ...extra,
+  };
+}
+
+// ---------- Contract talks ----------
+
+export const PROMISES = { star: 'a star player', key: 'a key player', rotation: 'a rotation player' };
+const PROMISE_UP = { null: 'rotation', rotation: 'key', key: 'star' };
+
+// Ask for better terms. The club says yes, no, or (when its patience runs out) walks away or gives its final word.
+export function negotiate(S, offer, what) {
+  if (offer.type !== 'pro') return { ok: false, text: 'Scholarship terms are the same for everyone. The club will not change them.' };
+  if (offer.patience <= 0) return { ok: false, text: 'The club has made its final offer.' };
+  offer.asks++;
+  const p = S.player;
+  const need = what === 'promise' ? ({ rotation: 0, key: 2.5, star: 5 })[PROMISE_UP[offer.promise] || 'star'] : what === 'clause' ? 1 : 0;
+  // Every request makes the next one harder, and a club will only stretch so far above its first offer.
+  offer.base = offer.base || offer.wage;
+  const over = what === 'wage' ? offer.wage / offer.base - 1 : 0;
+  if (what === 'wage' && over >= 0.45) { offer.patience = 0; return { ok: false, text: 'The club will not go any higher on wages. That is its final offer.' }; }
+  const pr = sig((clamp(offer.st, -4, 6) * 0.5 + agentStars(S) * 0.6 - offer.asks * 1.5 - need + 1 - over * 12) / 2);
+  if (chance(pr)) {
+    if (what === 'wage') offer.wage = Math.round(offer.wage * (1.08 + rand() * 0.12) / 10) * 10;
+    if (what === 'years') offer.years = Math.min(5, offer.years + 1);
+    if (what === 'shorter') offer.years = Math.max(1, offer.years - 1);
+    if (what === 'bonus') offer.bonus = Math.round((offer.bonus || 0) * 1.5 + offer.wage * 2);
+    if (what === 'clause') offer.clause = Math.round(playerValue(S, overall(p), p.age, offer.years) * (1.6 + rand() * 0.8) / 1000) * 1000;
+    if (what === 'promise') offer.promise = PROMISE_UP[offer.promise] || 'star';
+    return { ok: true, text: 'The club agrees.' };
+  }
+  offer.patience--;
+  if (offer.clubId === S.clubId) {
+    if (S.ft) S.mgr.opinion = clamp(S.mgr.opinion - 1, 0, 100);
+    return { ok: false, text: offer.patience > 0 ? 'The club says no.' : 'The club says no, and that is its final offer.' };
+  }
+  if (offer.patience <= 0) { offer.gone = true; return { ok: false, text: 'The club says no, and has lost patience. They withdraw their offer.' }; }
+  return { ok: false, text: 'The club says no.' };
+}
+
+// A transfer fee: ability, age, contract length.
+export function playerValue(S, ovr, age, yearsLeft) {
+  const a = age <= 21 ? 1.4 : age <= 25 ? 1.2 : age <= 28 ? 1 : age <= 30 ? 0.7 : age <= 32 ? 0.45 : 0.25;
+  const y = yearsLeft <= 0 ? 0 : yearsLeft === 1 ? 0.6 : yearsLeft === 2 ? 0.85 : 1;
+  return Math.round(30000 * Math.exp((ovr - 50) / 5) * a * y / 1000) * 1000;
 }
 
 // Offers: your own club (if it wants you) and any other clubs that have been watching.
@@ -73,7 +124,7 @@ export function buildOffers(S, kind, { renewal = false } = {}) {
 }
 
 // Ask a club to improve its offer. One try per offer.
-export function askForMore(S, offer) {
+export function askForMoreOld(S, offer) {
   offer.asked = true;
   if (offer.type === 'scholar') return { ok: false, text: 'Scholarship terms are the same for everyone. The club will not change them.' };
   if (chance(sig(offer.st / 3))) {
@@ -89,6 +140,7 @@ export function askForMore(S, offer) {
 // Sign an offer. A move to another club happens when the new season starts.
 export function sign(S, offer) {
   S.nextContract = { ...offer, start: S.year + 1, end: S.year + offer.years };
+  if (offer.bonus) S.player.money = (S.player.money || 0) + offer.bonus;
   S.offers = null;
   S.phase = null;
 }
@@ -98,13 +150,20 @@ export function contractText(S, c) {
   const name = clubById(S, c.clubId).name;
   if (c.type === 'scholar') return `Scholarship at ${name}, ${money(S, c.wage)} a week, to the end of the ${seasonLabel(S.country, c.end)} season`;
   if (c.type === 'amateur') return `Amateur terms at ${name}`;
+  const extras = [c.promise ? `promised the role of ${PROMISES[c.promise]}` : '', c.clause ? `release clause ${money(S, c.clause)}` : ''].filter(Boolean);
+  if (extras.length) return `Professional at ${name}, ${money(S, c.wage)} a week, to the end of the ${seasonLabel(S.country, c.end)} season; ${extras.join(', ')}`;
   return `Professional at ${name}, ${money(S, c.wage)} a week, to the end of the ${seasonLabel(S.country, c.end)} season`;
 }
 
 export function offerText(S, o) {
-  const c = clubById(S, o.clubId);
+  const c = { name: o.clubName || (clubById(S, o.clubId) || {}).name || 'A club' };
   if (o.type === 'scholar') return `${c.name}: a two-year scholarship, ${money(S, o.wage)} a week`;
-  return `${c.name}: a ${o.years}-year professional contract, ${money(S, o.wage)} a week`;
+  const bits = [`${c.name}${o.abroad ? ` (${o.abroadName})` : ''}: a ${o.years}-year contract, ${money(S, o.wage)} a week`];
+  if (o.bonus) bits.push(`${money(S, o.bonus)} signing bonus`);
+  if (o.promise) bits.push(`promised the role of ${PROMISES[o.promise]}`);
+  if (o.clause) bits.push(`release clause ${money(S, o.clause)}`);
+  if (o.fee) bits.push(`transfer fee ${money(S, o.fee)}`);
+  return bits.join(', ');
 }
 
 // ---------- The professional decision (February of the last scholarship year) ----------
@@ -220,7 +279,7 @@ export function applyContract(S) {
   if (!n) return null;
   const moved = n.clubId !== S.clubId;
   S.clubId = n.clubId;
-  S.contract = { type: n.type, clubId: n.clubId, wage: n.wage, start: n.start, end: n.end };
+  S.contract = { type: n.type, clubId: n.clubId, wage: n.wage, start: n.start, end: n.end, promise: n.promise || null, clause: n.clause || null };
   S.status = n.type === 'scholar' ? 'scholar' : n.type === 'amateur' ? 'amateur' : 'pro';
   if (moved) { S.rival = null; S.player.opinion = 50; }
   return moved;

@@ -113,7 +113,7 @@ export function choose(m, player, idx) {
   const mod = cur.choices[idx].mod;
   let s = 0, t = 0;
   for (const k in C.w) { s += player.a[k] * C.w[k]; t += C.w[k]; }
-  let skill = s / t - Math.max(0, 85 - player.cond) / 8 + (player.mor - 60) / 25;
+  let skill = s / t - Math.max(0, 85 - player.cond) / 8 + (player.mor - 60) / 25 - (player.settlePen || 0);
   // Scoring is hard: your own shots carry an extra handicap so a good young striker scores about one in two starts.
   const shot = C.ok.goal === 'you';
   // You face the other side's best players in your moments, so the bar sits a little above their overall level.

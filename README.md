@@ -4,7 +4,7 @@ A screen-reader-first, single-player football (soccer) career game. You are one 
 
 See [DESIGN.md](DESIGN.md) for the full design.
 
-## Status: Milestone 3 (first team, the full league world, the manager, loans)
+## Status: Milestone 4 (agents, contracts and transfers)
 
 - Create your player: name, nationality (any of 211 nations), academy country (every country in the Ninety Minutes world), position, preferred foot, starting background (top academy, small local club, late developer) and your academy club (top-level clubs for a top academy, the bottom two levels for a small local club, any club for a late developer).
 - Your academy club comes from that country's real league structure, with fictional clubs in real towns. A twelve-team under-18 league around your club's level, played home and away from August to May.
@@ -23,6 +23,10 @@ See [DESIGN.md](DESIGN.md) for the full design.
 - The first team: the manager calls you up when you are close to the first team's level (sooner the older you are), picks you to start, puts you on the bench or leaves you out against your first-team rival, and you drop down to the youth side when you are not in the matchday squad. Midweek rounds when a league has more rounds than weekends. A first-team debut.
 - The manager's opinion: training, video study and first-team performances.
 - Loans: ask in the mid-season window (refused if you are a regular), a summer season-long loan suggested by the club, three offers from clubs where you would play, and the loan's effect on your manager when you return.
+- Agents: five levels, each taking a cut of your wages; better agents get better terms and more interest, and can look for a club for you in a window.
+- Contracts with wages that follow your ability and what the club can pay, length, signing bonus, release clause and a promised role; talks where every request makes the next harder, other clubs walk away when their patience runs out, and your own club gives its final word.
+- Market value from ability, age and contract length. Transfer windows mid-season (moves at home, straight away) and in the summer (at home and abroad, from the next season). Bids, your club's answer (release clauses, transfer requests, broken promises and a contract running down all make selling likelier), then personal terms.
+- Asking for a new contract, transfer requests, promises checked at the end of each season, and settling in when you move to a country with another language.
 - Real names now follow groups and divisions (in closed leagues, real clubs go to their own towns) and the feeder clubs.
 - Real names: load the Ninety Minutes real names list (`names/real-names.txt`) from the Menu or when starting a career.
 - Autosave, three save slots, and save copy and paste.
