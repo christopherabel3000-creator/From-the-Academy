@@ -774,9 +774,16 @@ function championsCupSeason(world, y) {
   const byes = [...new Set([...priority.filter(k => k && keys.includes(k)), ...keys.slice().sort((a, b) => strOf(world, b) - strOf(world, a))])].slice(0, nb);
   const rest = keys.filter(k => !byes.includes(k)).sort((a, b) => strOf(world, b) - strOf(world, a));
   ccc.data.byes = byes;
-  ccc.stages.push(koStage('Knockout stage', koRound('Round one', seededPairs(rest), CCC_KO.r1.map(md => onDay(y, md, WED)))));
+  ccc.stages.push(koStage('Knockout stage', koRound('Round one', seededPairs(rest), [[2, 3], [2, 10]].map(md => onDay(y, md, WED)))));
 }
-const LGC_DATES = { p1: [[8, 4], [8, 8], [8, 12]], qf: [8, 25], sf: [9, 1], third: [9, 5], f: [9, 6] };
+const LGC_PHASE_ONE = [[8, 4], [8, 8], [8, 12]];
+// The days of a year's Leagues Cup first phase (from the day before its first matches), when the leagues pause.
+export function leaguesCupPause(y) {
+  const days = LGC_PHASE_ONE.map(md => onDay(y, md));
+  const out = [];
+  for (let d = Math.min(...days) - 1; d <= Math.max(...days); d++) out.push(d);
+  return out;
+}
 // The Leagues Cup (August-September): all 18 Mexican clubs and the top 18 North American league clubs. Phase One:
 // each club plays the three clubs of the other league in its ranking pod; a level match goes straight to
 // penalties (3 points for a win, 2 for a shoot-out win, 1 for a shoot-out loss), with a table for each league.
@@ -787,7 +794,7 @@ function leaguesCupSeason(world, y) {
   const n = Math.min(mx.length, us.length) - (Math.min(mx.length, us.length) % 3);
   const comp = newComp(world, 'lgc', 'CONCACAF', y, String(y));
   enter(world, comp, [...us.slice(0, n), ...mx.slice(0, n)]);
-  const days = LGC_DATES.p1.map(md => onDay(y, md));
+  const days = LGC_PHASE_ONE.map(md => onDay(y, md));
   const fx = [];
   for (let k = 0; k < n; k += 3) for (let r = 0; r < 3; r++) for (let i = 0; i < 3; i++) {
     const a = us[k + i], b = mx[k + (i + r) % 3];
@@ -804,14 +811,14 @@ function leaguesCupNext(world, comp) {
     const U = stageTable(st, 0), M = stageTable(st, 1);
     [['North American league', U], ['Mexican league', M]].forEach(([nm, rows]) => comp.log.push(`Phase One, ${nm} table: ${rows.slice(0, 6).map(r => `${r.pos}. ${name(r.key)} ${r.pts}`).join(', ')}`));
     const u = U.slice(0, 4).map(r => r.key), m = M.slice(0, 4).map(r => r.key);
-    comp.stages.push(koStage('Knockout rounds', koRound('Quarter-finals', [[u[0], m[3]], [m[0], u[3]], [u[1], m[2]], [m[1], u[2]]], [onDay(comp.y, LGC_DATES.qf, TUE)], { rule })));
+    comp.stages.push(koStage('Knockout rounds', koRound('Quarter-finals', [[u[0], m[3]], [m[0], u[3]], [u[1], m[2]], [m[1], u[2]]], [onDay(comp.y, [8, 25], TUE)], { rule })));
     return;
   }
   const R = st.rounds[st.rounds.length - 1];
   R.ties.forEach(t => comp.log.push(`${R.name}: ${tieSummary(name, t)}`));
-  if (R.name === 'Quarter-finals') { const w = R.ties.map(t => t.winner); st.rounds.push(koRound('Semi-finals', [[w[0], w[1]], [w[2], w[3]]], [onDay(comp.y, LGC_DATES.sf, TUE)], { rule })); return; }
-  if (R.name === 'Semi-finals') { comp.data.sf = R.ties.map(t => [t.winner, t.loser]); st.rounds.push(koRound('Third-place match', [[R.ties[0].loser, R.ties[1].loser]], [onDay(comp.y, LGC_DATES.third)], { rule })); return; }
-  if (R.name === 'Third-place match') { comp.data.third = R.ties[0].winner; st.rounds.push(koRound('Final', [[comp.data.sf[0][0], comp.data.sf[1][0]]], [onDay(comp.y, LGC_DATES.f)], { rule })); return; }
+  if (R.name === 'Quarter-finals') { const w = R.ties.map(t => t.winner); st.rounds.push(koRound('Semi-finals', [[w[0], w[1]], [w[2], w[3]]], [onDay(comp.y, [9, 1], TUE)], { rule })); return; }
+  if (R.name === 'Semi-finals') { comp.data.sf = R.ties.map(t => [t.winner, t.loser]); st.rounds.push(koRound('Third-place match', [[R.ties[0].loser, R.ties[1].loser]], [onDay(comp.y, [9, 5])], { rule })); return; }
+  if (R.name === 'Third-place match') { comp.data.third = R.ties[0].winner; st.rounds.push(koRound('Final', [[comp.data.sf[0][0], comp.data.sf[1][0]]], [onDay(comp.y, [9, 6])], { rule })); return; }
   comp.data.toCC = [R.ties[0].winner, R.ties[0].loser, comp.data.third];
   return finish(world, comp, R.ties[0]);
 }
@@ -820,7 +827,6 @@ function leaguesCupNext(world, comp) {
 // league's clubs. A one-off preliminary round for the lowest six, two-legged quarter-finals and semi-finals, and a
 // one-off final at the higher seed. Its winners (or, if already qualified, runners-up) go to the champions' cup.
 const CANADIAN_TOWNS = ['Montreal', 'Toronto', 'Vancouver'];
-const CCH_DATES = { pre: [4, 29], qf: [[5, 13], [5, 20]], sf: [[7, 8], [8, 12]], f: [9, 16] };
 function canChampSeason(world, y) {
   if (!world.lite.c.CAN) return;
   const U = world.lite.c.USA;
@@ -834,8 +840,8 @@ function canChampSeason(world, y) {
   const P = seeds.length >= 8 ? 8 : 4, pre = Math.min(seeds.length - P, P) * 2;
   if (pre > 0) {
     comp.data.byes = seeds.slice(0, seeds.length - pre);
-    comp.stages.push(koStage('Knockout rounds', koRound('Preliminary round', seededPairs(seeds.slice(seeds.length - pre)), [onDay(y, CCH_DATES.pre, WED)])));
-  } else comp.stages.push(koStage('Knockout rounds', koRound(P === 8 ? 'Quarter-finals' : 'Semi-finals', seededPairs(seeds.slice(0, P)), (P === 8 ? CCH_DATES.qf : CCH_DATES.sf).map(md => onDay(y, md, WED)))));
+    comp.stages.push(koStage('Knockout rounds', koRound('Preliminary round', seededPairs(seeds.slice(seeds.length - pre)), [onDay(y, [4, 29], WED)])));
+  } else comp.stages.push(koStage('Knockout rounds', koRound(P === 8 ? 'Quarter-finals' : 'Semi-finals', seededPairs(seeds.slice(0, P)), P === 8 ? [onDay(y, [5, 13], WED), onDay(y, [5, 20], WED)] : [onDay(y, [7, 8], WED), onDay(y, [8, 12], WED)])));
 }
 function canChampNext(world, comp) {
   const st = comp.stages[comp.stages.length - 1];
@@ -843,9 +849,9 @@ function canChampNext(world, comp) {
   R.ties.forEach(t => comp.log.push(`${R.name}: ${tieSummary(name, t)}`));
   const seed = k => comp.data.seeds.indexOf(k);
   const w = R.ties.map(t => t.winner);
-  if (R.name === 'Preliminary round') { const pool = [...comp.data.byes, ...w].sort((a, b) => seed(a) - seed(b)); st.rounds.push(koRound('Quarter-finals', seededPairs(pool), CCH_DATES.qf.map(md => onDay(y, md, WED)))); return; }
-  if (R.name === 'Quarter-finals') { st.rounds.push(koRound('Semi-finals', [[w[0], w[3]], [w[1], w[2]]].map(p => p.sort((a, b) => seed(a) - seed(b))), CCH_DATES.sf.map(md => onDay(y, md, WED)))); return; }
-  if (R.name === 'Semi-finals') { st.rounds.push(koRound('Final', [w.slice().sort((a, b) => seed(a) - seed(b))], [onDay(y, CCH_DATES.f, WED)])); return; }
+  if (R.name === 'Preliminary round') { const pool = [...comp.data.byes, ...w].sort((a, b) => seed(a) - seed(b)); st.rounds.push(koRound('Quarter-finals', seededPairs(pool), [onDay(y, [5, 13], WED), onDay(y, [5, 20], WED)])); return; }
+  if (R.name === 'Quarter-finals') { st.rounds.push(koRound('Semi-finals', [[w[0], w[3]], [w[1], w[2]]].map(p => p.sort((a, b) => seed(a) - seed(b))), [onDay(y, [7, 8], WED), onDay(y, [8, 12], WED)])); return; }
+  if (R.name === 'Semi-finals') { st.rounds.push(koRound('Final', [w.slice().sort((a, b) => seed(a) - seed(b))], [onDay(y, [9, 16], WED)])); return; }
   return finish(world, comp, R.ties[0]);
 }
 
@@ -892,7 +898,7 @@ function openCupNext(world, comp) {
   st.rounds.push(openCupRound(comp, nx, pool, comp.y));
 }
 
-const CCC_KO = { r1: [[2, 3], [2, 10]], r16: [[3, 3], [3, 10]], qf: [[4, 7], [4, 14]], sf: [[4, 28], [5, 5]], f: [[5, 30]] };
+const CCC_KO = { r16: [[3, 3], [3, 10]], qf: [[4, 7], [4, 14]], sf: [[4, 28], [5, 5]], f: [[5, 30]] };
 
 function concacafNext(world, comp) {
   const st = comp.stages[comp.stages.length - 1];
@@ -1182,14 +1188,13 @@ function icNext(world, comp) {
   if (R.name === 'Challenger cup') { st.rounds.push(koRound('Final', [[comp.data.w.UEFA, R.ties[0].winner]], [onDay(y, [12, 16], WED)], { neutral: true })); return; }
   return finish(world, comp, R.ties[0]);
 }
-const IC_DERBY = [12, 9];
 function maybeDerby(world, comp) {
   if (comp.data.wait !== 'lib') return;
   const lib = lastWinner(world, 'lib', comp.y);
   if (!lib) return;
   comp.data.wait = null;
   const st = comp.stages[comp.stages.length - 1];
-  st.rounds.push(koRound('Derby of the Americas', [[lib, comp.data.w.CONCACAF]], [Math.max(onDay(comp.y, IC_DERBY, WED), world.date + 3)], { neutral: true }));
+  st.rounds.push(koRound('Derby of the Americas', [[lib, comp.data.w.CONCACAF]], [Math.max(onDay(comp.y, [12, 9], WED), world.date + 3)], { neutral: true }));
 }
 
 // ---------- Club world cup ----------
@@ -1308,25 +1313,6 @@ function finish(world, comp, t) {
   }
   const me = world.followed;
   if (me && (t.winner === ckey('ENG', me) || t.loser === ckey('ENG', me) || isEnglish(t.winner))) world.news.unshift({ d: world.date, text: `${name(t.winner)} win the ${compName(comp.key)}. ${final}` });
-}
-
-// The days a calendar year's North American cups are played, so league calendars can keep them free: the
-// Champions Cup, the open cup (from its round of 64, when the league clubs come in), the Canadian championship,
-// the Leagues Cup (its whole first phase, when the leagues pause, then its knockout days) and the derby of the
-// Americas. comps picks which of 'ccc', 'usoc', 'cch', 'lgc' and 'ic'.
-export function naCupDays(y, comps = ['ccc', 'usoc', 'cch', 'lgc', 'ic']) {
-  const out = [];
-  const add = (list, w) => list.forEach(md => out.push(onDay(y, md, w)));
-  if (comps.includes('ccc')) { ['r1', 'r16', 'qf', 'sf'].forEach(k => add(CCC_KO[k], WED)); add(CCC_KO.f, SAT); }
-  if (comps.includes('usoc')) add(Object.values(USOC_DATES), WED);
-  if (comps.includes('cch')) { add([CCH_DATES.pre, CCH_DATES.f], WED); add(CCH_DATES.qf, WED); add(CCH_DATES.sf, WED); }
-  if (comps.includes('lgc')) {
-    const p1 = LGC_DATES.p1.map(md => onDay(y, md));
-    for (let d = Math.min(...p1) - 1; d <= Math.max(...p1); d++) out.push(d);
-    add([LGC_DATES.qf, LGC_DATES.sf], TUE); add([LGC_DATES.third, LGC_DATES.f]);
-  }
-  if (comps.includes('ic')) add([IC_DERBY], WED);
-  return out;
 }
 
 const PLANS = { cwc: cwcNext, usoc: openCupNext, cch: canChampNext, lgc: leaguesCupNext, ucl: uefaNext, uel: uefaNext, uecl: uefaNext, usc: uefaNext, lib: conmebolNext, sud: conmebolNext, ccc: concacafNext, cac: concacafNext, cbc: concacafNext, acle: afcNext, acl2: afcNext, cafcl: cafNext, cafcc: cafNext, ic: icNext };

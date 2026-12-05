@@ -3,7 +3,7 @@
 // matches, holds them back until you play them, and hands your results back in.
 import { rand, poisson } from './shared/rng.js';
 import { createLite, liteStep, liteHooks, CFG, liteTable, overallDiv, isSeriesDiv, annualDiv } from './shared/lite.js';
-import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder, naCupDays } from './shared/continental.js';
+import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder, leaguesCupPause } from './shared/continental.js';
 import { matchesOn } from './shared/comp.js';
 import { createIntl, intlAdvance } from './shared/national.js';
 import { tieLeg, tieText } from './shared/ko.js';
@@ -166,7 +166,7 @@ export function contMatch(S, key, day) {
       const st = comp.stages[comp.stages.length - 1];
       let label = `${compName(comp.key)}, ${st.type === 'ko' ? m.round.name.toLowerCase() : st.name.toLowerCase()}`;
       if (st.type === 'ko' && m.tie && m.tie.legs === 2) label += m.round.leg ? ', second leg' : ', first leg';
-      return { day, kind: 'cont', label, hk: m.h, ak: m.a, neutral: !!m.neutral, ko: m.ko, comp: comp.id };
+      return { day, kind: 'cont', label, hk: m.h, ak: m.a, neutral: !!m.neutral, ko: m.ko, comp: comp.id, compName: compName(comp.key) };
     }
   }
   return null;
@@ -243,17 +243,179 @@ liteHooks.play = (Lx, host, away, neutral, ko) => {
   return forced(F, hk, ko);
 };
 
-// League calendars keep their clubs' cup and continental days free, so no club has two matches on one day: the
-// North American league pauses for the Leagues Cup's first phase and plays its midweek rounds away from the
-// Champions Cup, open cup, Canadian championship and derby of the Americas; the second division and the second
-// teams keep the open cup's days free, and the Canadian league the Champions Cup's and Canadian championship's.
-const RESERVE = { USA: ['ccc', 'usoc', 'cch', 'lgc', 'ic'], USL: ['usoc'], MNP: ['usoc'], CAN: ['ccc', 'cch'] };
+// The North American league pauses for the Leagues Cup's first phase.
+const PAUSES = { USA: leaguesCupPause };
 liteHooks.reserve = (code, cal, y) => {
-  const comps = RESERVE[code];
-  if (!comps) return [];
-  const years = cal.endYear === y ? [y] : [y, y + 1];
-  return years.flatMap(yy => naCupDays(yy, comps));
+  const fn = PAUSES[code];
+  if (!fn) return [];
+  return (cal.endYear === y ? [y] : [y, y + 1]).flatMap(yy => fn(yy));
 };
+const pauseSets = {};
+function paused(code, day) {
+  const fn = PAUSES[code];
+  if (!fn) return false;
+  const y = new Date(day * 864e5).getUTCFullYear(), k = `${code}${y}`;
+  return (pauseSets[k] = pauseSets[k] || new Set(fn(y))).has(day);
+}
+
+// ---------- League matches postponed for cups and continental football ----------
+// As in Ninety Minutes: a league match on, or the day before or after, one of a club's cup or continental matches
+// is postponed to a free midweek, the first Tuesday or Wednesday outside the league's breaks with no other match for
+// either club the day before, on the day or the day after (inside the season if there is one, otherwise just after
+// it). A play-off round whose next leg clashes moves on a day or more. Clubs are checked whenever a cup or continental
+// round is drawn, a play-off round is made or a league season begins; your career is told when your club's match moves.
+
+const near = (x, y) => Math.abs(x - y) <= 1;
+const weekday = day => new Date(day * 864e5).getUTCDay();
+function inBreaks(C, day) {
+  const d = new Date(day * 864e5), v = (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
+  return (C.breaks || []).some(([m1, d1, m2, d2]) => { const a = m1 * 100 + d1, b = m2 * 100 + d2; return a <= b ? v >= a && v <= b : v >= a || v <= b; });
+}
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const longDate = day => { const d = new Date(day * 864e5); return `${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`; };
+
+// A club's coming days in a continental competition's current round or stage.
+function contDaysOf(comp, key) {
+  const st = comp.stages[comp.stages.length - 1];
+  if (!st || st.done) return [];
+  if (st.type === 'ko') {
+    const R = st.rounds[st.rounds.length - 1];
+    return R && !R.done && R.ties.some(t => !t.winner && (t.h === key || t.a === key)) ? R.days.slice(R.leg) : [];
+  }
+  return st.fx.filter(f => f[3] < 0 && (f[1] === key || f[2] === key)).map(f => f[0]);
+}
+
+// A club's coming match days: its league matches, and its other matches (play-offs, cups, continental) with why.
+function matchDays(S, key, { playoffs = true } = {}) {
+  const [code, id] = parseKey(key);
+  const L = S.world.lite.c[code], today = S.world.date;
+  const league = [], other = [];
+  const us = t => !t.winner && (t.h === id || t.a === id);
+  if (L) {
+    for (const div of L.divs) for (let i = div.ptr; i < div.fx.length; i++) { const f = div.fx[i]; if (f[HG] < 0 && (f[H] === id || f[A] === id)) league.push(f[D]); }
+    if (playoffs) for (const K of L.ko) {
+      if (K.done) continue;
+      for (const f of K.gfx || []) if (f[HG] < 0 && (f[H] === id || f[A] === id)) other.push({ d: f[D], why: K.label });
+      const R = K.rounds[K.r];
+      if (R && R.ties.some(us)) R.days.slice(K.leg).forEach(d => other.push({ d, why: K.label }));
+    }
+    for (const cup of L.cups) {
+      const R = !cup.done && cup.rounds[cup.r];
+      if (R && R.drawn && R.ties.some(us)) R.days.slice(cup.leg).forEach(d => other.push({ d, why: cup.name }));
+    }
+  }
+  if (S.world.cont) for (const comp of S.world.cont.comps) if (!comp.done) contDaysOf(comp, key).forEach(d => other.push({ d, why: compName(comp.key) }));
+  return { league: league.filter(d => d > today), other: other.filter(x => x.d > today) };
+}
+
+// The first free midweek for a league match from a day.
+function freeMidweek(S, L, div, f, from) {
+  const C = CFG[L.code];
+  const a = matchDays(S, ckey(L.code, f[H])), b = matchDays(S, ckey(L.code, f[A]));
+  const busy = [...a.league, ...b.league, ...a.other.map(x => x.d), ...b.other.map(x => x.d)];
+  const ok = d => (weekday(d) === 2 || weekday(d) === 3) && !inBreaks(C, d) && !paused(L.code, d) && !busy.some(x => near(x, d));
+  const last = Math.max(...div.fx.map(x => x[D]));
+  for (let d = from; d < last - 1; d++) if (ok(d)) return d;
+  for (let d = Math.max(from, last + 2); d < last + 90; d++) if (ok(d)) return d;
+  return Math.max(from, last + 3);
+}
+
+// Your career hears when one of its clubs' league matches moves.
+function noteMove(S, L, div, f, nd, why) {
+  const hk = ckey(L.code, f[H]), ak = ckey(L.code, f[A]);
+  const me = [S.clubId, S.loan && S.loan.clubId].find(k => k && (k === hk || k === ak));
+  if (!me || !S.player) return;
+  const tier = CFG[L.code].tiers[div.t];
+  (S.moveNotes = S.moveNotes || []).push(`${clubName(S, me)}'s ${tier ? tier.name : 'league'} match against ${clubName(S, me === hk ? ak : hk)} is postponed from ${longDate(f[D])} to ${longDate(nd)} because of the ${why}.`);
+}
+
+// Postpone a club's league matches on or next to the given days; then move on any of its league's play-off rounds
+// that clash with its clubs' other matches.
+export function postponeAround(S, key, days, why) {
+  const [code, id] = parseKey(key);
+  const L = S.world.lite.c[code];
+  if (!L || !days.length) return;
+  const today = S.world.date;
+  for (const div of L.divs) {
+    let moved = false;
+    for (let i = div.ptr; i < div.fx.length; i++) {
+      const f = div.fx[i];
+      if (f[HG] >= 0 || f[D] <= today || (f[H] !== id && f[A] !== id)) continue;
+      const hit = days.filter(d => near(f[D], d));
+      if (!hit.length) continue;
+      const nd = freeMidweek(S, L, div, f, Math.max(Math.max(...hit) + 2, today + 1));
+      noteMove(S, L, div, f, nd, why);
+      f[D] = nd;
+      moved = true;
+    }
+    if (moved) { const rest = div.fx.slice(div.ptr).sort((p, q) => p[D] - q[D]); div.fx.splice(div.ptr, rest.length, ...rest); }
+  }
+  for (const K of L.ko) movePlayoff(S, L, K);
+}
+
+// A play-off round whose next legs fall on or next to a cup or continental match of one of its clubs moves on.
+function movePlayoff(S, L, K) {
+  if (K.done || K.wait) return;
+  const R = K.rounds[K.r];
+  if (!R || !R.days || K.leg >= R.days.length || R.days[K.leg] <= S.world.date) return;
+  const ids = R.ties.filter(t => !t.winner).flatMap(t => [t.h, t.a]);
+  const other = ids.flatMap(id => matchDays(S, ckey(L.code, id), { playoffs: false }).other);
+  const legs = R.days.slice(K.leg);
+  const clash = s => other.find(x => legs.some(d => near(x.d, d + s)));
+  const first = clash(0);
+  if (!first) return;
+  let s = 1;
+  while (s < 30 && clash(s)) s++;
+  const mine = [S.clubId, S.loan && S.loan.clubId].filter(Boolean).map(k => parseKey(k)).find(([c, i]) => c === L.code && ids.includes(i));
+  if (mine && S.player) (S.moveNotes = S.moveNotes || []).push(`${K.label}, ${R.name.toLowerCase()}: put back ${s} ${s === 1 ? 'day' : 'days'} to ${longDate(R.days[K.leg] + s)}, because of the ${first.why}.`);
+  for (let j = K.leg; j < R.days.length; j++) R.days[j] += s;
+}
+
+// After each day: the rounds drawn or made that day, and the league seasons that began, are checked for clashes.
+function clearClashes(S) {
+  const w = S.world;
+  if (!w.cont) return;
+  const sig = w.clashSig = w.clashSig || {};
+  const live = new Set();
+  const check = (k, v) => { live.add(k); if (sig[k] === v) return false; sig[k] = v; return true; };
+  const contRound = comp => {
+    const st = comp.stages[comp.stages.length - 1];
+    if (!st || st.done) return;
+    const days = new Map();
+    const add = (key, d) => { if (!days.has(key)) days.set(key, []); days.get(key).push(d); };
+    if (st.type === 'ko') { const R = st.rounds[st.rounds.length - 1]; if (R && !R.done) R.ties.filter(t => !t.winner).forEach(t => R.days.slice(R.leg).forEach(d => { add(t.h, d); add(t.a, d); })); }
+    else st.fx.filter(f => f[3] < 0).forEach(f => { add(f[1], f[0]); add(f[2], f[0]); });
+    for (const [key, ds] of days) postponeAround(S, key, ds, compName(comp.key));
+  };
+  const cupRound = (L, cup) => {
+    const R = !cup.done && cup.rounds[cup.r];
+    if (!R || !R.drawn) return;
+    R.ties.filter(t => !t.winner).forEach(t => [t.h, t.a].forEach(id => postponeAround(S, ckey(L.code, id), R.days.slice(cup.leg), cup.name)));
+  };
+  // A league season that has just begun, or a league that has just made more fixtures (a split into top and bottom
+  // groups), is checked against the rounds already drawn.
+  for (const L of Object.values(w.lite.c)) {
+    if (!check(`s:${L.code}`, `${L.season}.${L.divs.reduce((n, d) => n + d.fx.length, 0)}`)) continue;
+    for (const comp of w.cont.comps) if (!comp.done) {
+      const st = comp.stages[comp.stages.length - 1];
+      if (!st || st.done) continue;
+      const keys = st.type === 'ko' ? st.rounds[st.rounds.length - 1].ties.flatMap(t => [t.h, t.a]) : st.groups.flat();
+      for (const key of new Set(keys)) if (parseKey(key)[0] === L.code) { const ds = contDaysOf(comp, key); if (ds.length) postponeAround(S, key, ds, compName(comp.key)); }
+    }
+    L.cups.forEach(cup => cupRound(L, cup));
+  }
+  // Continental rounds and stages just made.
+  for (const comp of w.cont.comps) {
+    const st = comp.stages[comp.stages.length - 1];
+    if (check(`c:${comp.id}`, `${comp.stages.length}.${st && st.type === 'ko' ? st.rounds.length : 0}`)) contRound(comp);
+  }
+  // Domestic cup rounds just drawn, and play-off rounds just made.
+  for (const L of Object.values(w.lite.c)) {
+    L.cups.forEach((cup, i) => { const R = cup.rounds[cup.r]; if (check(`u:${L.code}:${i}`, `${L.season}.${cup.r}.${R && R.drawn ? 1 : 0}`)) cupRound(L, cup); });
+    L.ko.forEach(K => { if (check(`k:${L.code}:${K.key}`, `${L.season}.${K.rounds.length}`)) movePlayoff(S, L, K); });
+  }
+  for (const k of Object.keys(sig)) if (!live.has(k)) delete sig[k];
+}
 
 // Your result (ninety minutes), then extra time and penalties if a knockout needs them.
 export function forced(F, hk, ko) {
@@ -303,6 +465,7 @@ export function stepDay(S, day) {
   }
   intlAdvance(w, day);
   w.intl.ntOverride = null;
+  clearClashes(S);
 }
 
 // The day after the last day played.

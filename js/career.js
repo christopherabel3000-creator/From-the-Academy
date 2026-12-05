@@ -5,7 +5,7 @@ import { createPlayer, overall, trainWeek, growthSpurt, injure, INTENSITY, BACKG
 import { newMatch, quickResult } from './match.js';
 import { proDecisionDue, startProDecision, applyContract, trialVerdict } from './path.js';
 import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
-import { createWorld, stepDay, findMatch, leagueMatch, contWatch, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
+import { createWorld, stepDay, findMatch, leagueMatch, postponeAround, contWatch, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
   parseKey, homeOf, bind, CFG, dayOf } from './game.js';
 import { applyRealNames, parseNames } from './names.js';
 import { initIntl, intlDay, natMatch, awayWithNation, afterIntl } from './intl.js';
@@ -267,6 +267,7 @@ export function runWeek(S) {
     const club = seniorClub(S) || S.clubId;
     const watch = S.hold && S.hold.kind === 'cont' && S.hold.day === d ? [] : contWatch(S, club, d);
     stepDay(S, d);
+    moveNews(S);
     for (const w of watch) { const t = contResultText(S, w); if (t) { S.weekNotes.push(t); addLog(S, t); } }
     for (const t of contEntries(S, club)) { S.weekNotes.push(t); addLog(S, t); }
     if (S.force) { S.lastForced = S.force.res ? { ...S.force } : null; S.force = null; }
@@ -283,6 +284,12 @@ export function runWeek(S) {
 }
 
 // ---------- Your club in continental competitions ----------
+
+// Postponed matches of your club, for the week's report and the News page.
+function moveNews(S) {
+  if (!S.moveNotes || !S.moveNotes.length) return;
+  for (const t of S.moveNotes.splice(0)) { (S.weekNotes = S.weekNotes || []).push(t); addLog(S, t); }
+}
 
 const whereText = (home, opp) => `${home === null ? 'at a neutral ground against' : home ? 'at home to' : 'away to'} ${opp}`;
 const resWord = (a, b) => (a > b ? 'won' : a < b ? 'lost' : 'drew');
@@ -367,10 +374,11 @@ function ourMatch(S, d) {
   if (sc) {
     const m = findMatch(S, sc, d);
     if (m) {
-      // A league or cup match on the same day as a continental one (from a calendar made before such days were kept
-      // free) goes ahead without you.
+      // Should a league or play-off match still fall on the day of a continental one, it is postponed; a domestic cup
+      // tie that day goes ahead without you.
       const also = m.kind === 'cont' && leagueMatch(S, sc, d);
-      if (also) S.weekNotes.push(`${clubName(S, sc)} also play today in the ${also.label}. That match goes ahead without you.`);
+      if (also && also.kind !== 'cup') { postponeAround(S, sc, [d], m.compName); moveNews(S); }
+      else if (also) S.weekNotes.push(`${clubName(S, sc)} also play today in the ${also.label}. That match goes ahead without you.`);
       const R = S.loan ? S.loan.srival : S.srival;
       // Managers rotate in the early cup rounds: a young player has a better chance there.
       const cupBoost = m.kind === 'cup' && !/final|semi/i.test(m.label) ? 3 : 0;
