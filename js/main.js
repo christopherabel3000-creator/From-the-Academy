@@ -84,27 +84,53 @@ function render() {
 
 // ---------- Title ----------
 
-async function title() {
+// A career in progress is the only thing on the title screen: one button to carry it on, so a stray tap can never
+// replace it. New careers, saved slots and the hall of fame are on the Menu page inside the game (with a warning
+// before anything replaces the career). With no career in progress (or a finished one), everything is here.
+async function title({ all = false } = {}) {
   showNav(false);
   main.innerHTML = '<h2>One player. One career.</h2><p>Loading.</p>';
   const metas = await store.metas();
   // Saves from before the move to IndexedDB are still in this browser's local storage.
   const oldAuto = fetchKey('fta-auto');
+  const live = metas.auto && metas.auto.club !== 'retired';
   const cont = metas.auto ? `<button id="cont">Continue: ${esc(metaText(metas.auto))}</button>` : oldAuto ? '<button id="contold">Continue your career (moves your player into the new world of leagues and cups)</button>' : '';
-  main.innerHTML = `<h2>One player. One career.</h2>
-  <p>Start as a fifteen-year-old in an academy and fight your way into the game.</p>
-  <div class="actions">${cont}<button id="new">New career</button></div>
-  <h3>Load a saved career</h3>
-  <div class="actions">${[1, 2, 3].map(n => `<button data-slot="${n}" ${metas[`slot${n}`] ? '' : 'disabled'}>Slot ${n}: ${metas[`slot${n}`] ? esc(metaText(metas[`slot${n}`])) : 'empty'}</button>`).join('')}</div>
-  <div class="actions"><button id="how">How to play</button><button id="hall">Hall of fame</button><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button></div>`;
+  if (!all && (live || (!metas.auto && oldAuto))) {
+    main.innerHTML = `<h2>One player. One career.</h2><div class="actions">${cont}</div>`;
+  } else {
+    main.innerHTML = `<h2>One player. One career.</h2>
+    <p>Start as a fifteen-year-old in an academy and fight your way into the game.</p>
+    <div class="actions">${cont}<button id="new">New career</button></div>
+    <h3>Load a saved career</h3>
+    <div class="actions">${[1, 2, 3].map(n => `<button data-slot="${n}" ${metas[`slot${n}`] ? '' : 'disabled'}>Slot ${n}: ${metas[`slot${n}`] ? esc(metaText(metas[`slot${n}`])) : 'empty'}</button>`).join('')}</div>
+    <div class="actions"><button id="how">How to play</button><button id="hall">Hall of fame</button><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button></div>`;
+  }
   on('hall', hallScreen);
-  on('cont', async () => { main.innerHTML = '<h2>Loading</h2>'; focusHeading(); loadFrom(await store.load('auto')); render(); });
+  on('cont', async () => { main.innerHTML = '<h2>Loading</h2>'; focusHeading(); await openSave('auto'); });
   on('contold', () => { main.innerHTML = '<h2>Building the new world</h2><p>This takes a moment.</p>'; focusHeading(); setTimeout(() => { loadFrom(oldAuto); setKey('fta-auto-old', oldAuto); try { localStorage.removeItem('fta-auto'); } catch { /* ignore */ } autosave(); render(); }, 30); });
   on('new', createScreen);
   on('how', howScreen);
-  on('snd', () => { toggleSound(); title(); });
-  main.querySelectorAll('[data-slot]').forEach(b => b.addEventListener('click', async () => { loadFrom(await store.load(`slot${b.dataset.slot}`)); render(); }));
+  on('snd', () => { toggleSound(); title({ all }); });
+  main.querySelectorAll('[data-slot]').forEach(b => b.addEventListener('click', () => openSave(`slot${b.dataset.slot}`)));
   focusHeading();
+}
+
+// Load a save (the career in progress or a slot) and play on; if it cannot be read, say so and offer the rest.
+async function openSave(slot) {
+  try {
+    loadFrom(await store.load(slot));
+    if (slot !== 'auto') autosave();
+    render();
+    if (slot !== 'auto') say(`Slot ${slot.slice(4)} loaded.`);
+  } catch (e) {
+    S = null;
+    showNav(false);
+    main.innerHTML = `<h2>The career could not be loaded</h2><p>${esc((e && e.message) || 'The save could not be read.')}</p>
+    <div class="actions"><button id="again">Try again</button><button id="all">Show every option</button></div>`;
+    on('again', () => title());
+    on('all', () => title({ all: true }));
+    focusHeading();
+  }
 }
 
 function toggleSound() { setSound(!soundOn()); setKey(SOUND_KEY, soundOn() ? 'on' : 'off'); }
@@ -143,7 +169,9 @@ function howScreen() {
   <p>Trophies won by a club you played for go on your list of honours: league titles (five league appearances needed), promotions, cups and continental trophies (an appearance in the competition needed), and international tournaments. At the end of each season your league hands out its awards: player of the season, young player of the season, the golden boot, the team of the season, and your club's player of the season. Every December the Golden Crown, a made-up award for the world's best player, is voted on from the past twelve months.</p>
   <p>From your late twenties your body starts to slow: pace goes first, then stamina and strength, and later your touch. Being professional, eating well and a personal trainer slow it down. Older players get injured more often.</p>
   <h3>Retirement and your legacy</h3>
-  <p>From 30 (or earlier if you have no contract) you can retire from the Career page or at the end of a season. At 42 you must. Your legacy page records your clubs, statistics, caps, honours and awards, and every retired player goes into the hall of fame on this device, which you can open from the title screen.</p>
+  <p>From 30 (or earlier if you have no contract) you can retire from the Career page or at the end of a season. At 42 you must. Your legacy page records your clubs, statistics, caps, honours and awards, and every retired player goes into the hall of fame on this device, which you can open from the Menu page.</p>
+  <h3>Saving</h3>
+  <p>The game saves as you play. While a career is in progress, the title screen shows only the button to carry it on, so nothing can replace it by mistake. To keep a copy, save it to one of three slots on the Menu page. The Menu page is also where you load a slot or start a new career; both replace the career you are playing, and the game asks first.</p>
   <h3>Real names</h3>
   <p>The game uses made-up club and league names. You can load the Ninety Minutes real names list from the Menu, or before you start a new career.</p>
   <div class="actions"><button id="back">Back</button></div>`;
@@ -1048,6 +1076,10 @@ function menuScreen() {
   main.innerHTML = `<h2>Menu</h2>
   <h3>Save</h3>
   <div class="actions">${[1, 2, 3].map(n => `<button data-save="${n}">Save to slot ${n}</button>`).join('')}</div>
+  <h3>Load a saved career or start a new one</h3>
+  <p>Either one replaces the career you are playing. Save it to a slot first if you want to keep it.</p>
+  <div class="actions">${[1, 2, 3].map(n => `<button data-load="${n}" disabled>Load slot ${n}</button>`).join('')}</div>
+  <div class="actions"><button id="newcareer">Start a new career</button><button id="hall">Hall of fame</button></div>
   <h3>Save file</h3>
   <div class="actions"><button id="export">Copy save to clipboard</button></div>
   <label for="imp">Paste a save to load it</label><textarea id="imp" rows="3"></textarea>
@@ -1059,9 +1091,26 @@ function menuScreen() {
   <div class="actions"><button id="realnames">Use the real names list</button><button id="loadnames">Load names list</button>${S.namesText ? '<button id="clearnames">Go back to made-up names</button>' : ''}</div>
   <h3>Game</h3>
   <div class="actions"><button id="snd">Sound: ${soundOn() ? 'on' : 'off'}</button><button id="how">How to play</button><button id="quit">Save and quit to title</button></div>`;
+  // What each slot holds, so you know what saving over it or loading it means.
+  const fillSlots = () => store.metas().then(m => {
+    for (const n of [1, 2, 3]) {
+      const mt = m[`slot${n}`];
+      const sv = main.querySelector(`[data-save="${n}"]`), ld = main.querySelector(`[data-load="${n}"]`);
+      if (sv) sv.textContent = `Save to slot ${n} (${mt ? `holds ${metaText(mt)}` : 'empty'})`;
+      if (ld) { ld.textContent = mt ? `Load slot ${n}: ${metaText(mt)}` : `Load slot ${n}: empty`; ld.disabled = !mt; }
+    }
+  }).catch(() => {});
+  fillSlots();
   main.querySelectorAll('[data-save]').forEach(b => b.addEventListener('click', async () => {
-    try { await store.save(`slot${b.dataset.save}`, serialise(), meta()); say(`Saved to slot ${b.dataset.save}.`); } catch { say('The game could not be saved on this device.'); }
+    try { await store.save(`slot${b.dataset.save}`, serialise(), meta()); say(`Saved to slot ${b.dataset.save}.`); fillSlots(); } catch { say('The game could not be saved on this device.'); }
   }));
+  main.querySelectorAll('[data-load]').forEach(b => b.addEventListener('click', async () => {
+    const n = b.dataset.load, m = (await store.metas())[`slot${n}`];
+    if (!m) return;
+    replaceWarning(`Load slot ${n}?`, `Slot ${n} holds ${metaText(m)}. Loading it replaces the career you are playing (${metaText(meta())}), which is lost unless it is saved in another slot.`, `Load slot ${n}`, () => openSave(`slot${n}`));
+  }));
+  on('newcareer', () => replaceWarning('Start a new career?', `A new career replaces the one you are playing (${metaText(meta())}) once you create your player, and it is lost unless it is saved in a slot.`, 'Start a new career', () => { showNav(false); createScreen(); }));
+  on('hall', hallScreen);
   on('export', async () => { try { await navigator.clipboard.writeText(serialise()); say('Save copied.'); } catch { say('Copying is not allowed here.'); } });
   on('import', () => { try { loadFrom(document.getElementById('imp').value); autosave(); render(); say('Save loaded.'); } catch (e) { say(e.message || 'That save could not be read.'); } });
   const useList = text => {
@@ -1083,6 +1132,15 @@ function menuScreen() {
   on('snd', () => { toggleSound(); menuScreen(); });
   on('how', howScreen);
   on('quit', async () => { autosave(); await saving; S = null; title(); });
+}
+
+// Before anything replaces the career in progress: what is about to happen, and the way back.
+function replaceWarning(heading, text, yes, go) {
+  showNav(false);
+  main.innerHTML = `<h2>${esc(heading)}</h2><p>${esc(text)}</p><div class="actions"><button id="no">No, back to the menu</button><button id="yes">${esc(yes)}</button></div>`;
+  on('no', () => render());
+  on('yes', go);
+  focusHeading();
 }
 
 // The real names list that comes with the game (kept as a separate file, loaded only when asked for).
