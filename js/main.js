@@ -1,7 +1,7 @@
 // From the Academy: screens and flow.
 import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
-import { NATIONS, NATION, PLAY_COUNTRIES, hasLeagues, randomName, clubView, levelName, levelList, nationalClubs, divisionsOf, tableRows, knockoutsOf, contSummary, clubFixtures, bind, CFG, parseKey, ckey } from './game.js';
+import { NATIONS, NATION, PLAY_COUNTRIES, hasLeagues, randomName, clubView, levelName, levelList, nationalClubs, divisionsOf, tableRows, knockoutsOf, clubFixtures, contStatus, contStatusList, cccPlace, compName, bind, CFG, parseKey, ckey, homeOf } from './game.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
 import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickOff, afterMatch, knockoutNote, seasonReview, verdict, nextSeason, youthTable, clubName, dateText, seniorClub, loanWindowOpen, askLoan, takeLoan, summerLoan, age as ageOf } from './career.js';
 import { parseNames, applyRealNames, applyLabels } from './names.js';
@@ -15,7 +15,8 @@ import * as store from './storage.js';
 import { initLife, LIFE_CHOICES, LIFE_LABELS, allowed, lifeCost, livingCost, familyHelp, acceptSponsor, declineSponsor, answerPress, personality, repWord, fansWord, imageWord } from './life.js';
 import { runToNext, choose, scoreLine } from './match.js';
 import { migrate, summer, negotiate, sign, declineAll, trialMatch, fallback, offerText, contractText, money, PROMISES } from './path.js';
-import { agentList, hireAgent, fireAgent, agentText, myValue, yearsLeft, openWindow, shopAround, setRequest, acceptMove, askNewContract, signRenewal, checkPromise } from './transfers.js';
+import { agentList, hireAgent, fireAgent, agentText, myValue, yearsLeft, openWindow, canMove, shopAround, shopFree, setRequest, acceptMove, askNewContract, signRenewal, checkPromise } from './transfers.js';
+import { destinations, countryText } from './market.js';
 
 const main = document.getElementById('main');
 const nav = document.getElementById('nav');
@@ -122,20 +123,21 @@ function howScreen() {
   <p>At the end of your first season the academy decides whether to offer you a two-year scholarship. In February of your second scholarship year comes decision day: a professional contract, or release in the summer. Other clubs that have been watching can make offers too. You can ask for a better professional offer once; the club may improve it or hold firm.</p>
   <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
   <h3>The first team</h3>
-  <p>The whole football world is simulated with the Ninety Minutes engine: every country's leagues in their real formats and calendars (play-offs, split seasons, Apertura and Clausura, closed leagues, promotion and relegation play-offs), every domestic cup, and every continental club competition (the US Open Cup, the Leagues Cup and the Champions Cup in North America, the European cups, the Libertadores and the rest). Every match your club plays, in any competition, is played as key moments when you are picked; extra time and penalties follow when a knockout needs them.</p>
-  <p>Your club's first team plays in that world. When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every country's leagues, play-offs, cups and continental competitions. A league match that clashes with one of your club's cup or continental matches (on the same day, or the day before or after) is postponed to a free midweek, and a play-off round that clashes is put back a few days; the week's report tells you when your club's match moves. When your club gets into a continental competition, the week's report says so, and it gives the result of every continental match your club plays without you (when you are in the youth side, left out, injured or away with your country). Every week is played one at a time, breaks included, so you can keep training through the summer and the winter break.</p>
+  <p>The whole football world is simulated with the Ninety Minutes engine: every country's leagues in their real formats and calendars (play-offs, split seasons, Apertura and Clausura, closed leagues, promotion and relegation play-offs), every domestic cup, and every continental club competition (the US Open Cup, the Leagues Cup, the Campeones Cup and the Champions Cup in North America, the European cups, the Libertadores and the rest). Every match your club plays, in any competition, is played as key moments when you are picked; extra time and penalties follow when a knockout needs them.</p>
+  <p>Your club's first team plays in that world. When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every country's leagues, play-offs and cups, and every continental competition: pick one to see where your club stands, its rounds and ties or its group tables, the clubs with a bye, and every club in it. The Club page lists your club's continental competitions and where it stands in each. A league match that clashes with one of your club's cup or continental matches (on the same day, or the day before or after) is postponed to a free midweek, and a play-off round that clashes is put back a few days; the week's report tells you when your club's match moves. When your club gets into a continental competition, the week's report says so (with any bye to a later round), and it gives the result of every continental match your club plays without you (when you are in the youth side, left out, injured or away with your country). The North American Champions Cup is drawn in December and played from February to the end of May. Your club's places come from the season before: the league's champions and the next four in the overall table, the top three in the Leagues Cup, and the open cup and Canadian championship winners. The end-of-season review and the week's report say when your club has earned one. Every week is played one at a time, breaks included, so you can keep training through the summer and the winter break.</p>
   <p>League salary rules apply: in the North American league a first-team contract is never below the league's senior minimum, and salaries there are shown by the year. Academy players in North America are not paid.</p>
   <h3>Loans</h3>
   <p>In the mid-season window you can ask to go out on loan to finish the season with another club. A manager who sees you as a regular will say no. In the summer the club may suggest a season-long loan. Playing well on loan raises your own manager's opinion of you when you return.</p>
   <h3>Agents, contracts and transfers</h3>
   <p>The Career page shows your contract, your market value and your savings. An agent takes a cut of your wages; a better agent gets you better terms, more interest from clubs, and can go looking for a club for you when the window is open.</p>
-  <p>Transfer windows open mid-season and in the summer. Clubs bid for you, at home and (in the summer) abroad, and your club accepts or turns each bid down. A release clause forces your club's hand. When a bid is accepted you talk terms: ask for a higher wage, a longer or shorter contract, a bigger signing bonus, a release clause, or a promised role. Every request makes the next one harder, and a club that runs out of patience walks away; your own club just gives its final word. You can ask your club for a new contract once a season, or hand in a transfer request, which makes the club more willing to sell but costs you the manager's goodwill.</p>
+  <p>Transfer windows open mid-season and in the summer. Clubs bid for you, at home and abroad, and your club accepts or turns each bid down. In either window you can ask your agent to look for a club anywhere, at home, anywhere abroad or in one country you choose. A mid-season move takes effect straight away; abroad, you join the new country's season where it is (if it is about to end, your first season there is the next one). When your contract runs out you are free to go: clubs abroad make offers too, and your agent can look for a club for you. A release clause forces your club's hand. When a bid is accepted you talk terms: ask for a higher wage, a longer or shorter contract, a bigger signing bonus, a release clause, or a promised role. Every request makes the next one harder, and a club that runs out of patience walks away; your own club just gives its final word. You can ask your club for a new contract once a season, or hand in a transfer request, which makes the club more willing to sell but costs you the manager's goodwill.</p>
   <p>A promised role is checked at the end of the season against your first-team starts. If the club breaks its word you are unhappy, and other clubs know it. Moving to a country with a different language takes a few months to settle in.</p>
   <h3>Life off the pitch</h3>
   <p>The Life page shows your money each week (wages, your agent's cut, sponsors, and your living costs and lifestyle), your reputation, what the fans think of you, your public image and your personality. Choose your home, diet, personal trainer, social life, hobby and car: a better home, diet and trainer help you recover and grow; a lively social life lifts your mood but costs fitness and can land you in the papers. Under 18 you live with your family or in the club's digs. Run out of money and you will have to sell up.</p>
   <p>First-team appearances, wins, goals and assists earn match bonuses. As your name grows, sponsors (fictional brands) offer deals. After big performances, bad days, runs on the bench, transfer rumours or a scandal, the press wants a word: your answers move your reputation, the fans, the manager and your personality. Your personality grows from your choices: professional or easily distracted, calm or hot-headed, ambitious, loyal or not, modest or arrogant. A professional grows a little faster and gets injured a little less; an arrogant player takes being dropped harder; a disloyal one draws more interest from other clubs.</p>
   <h3>International football</h3>
   <p>International football is simulated with the Ninety Minutes international system: the windows, the Nations Leagues, qualifying and finals for every confederation, and the youth championships from Under-17 to the Olympics. Your nation's youth sides call you up when you are good enough for your age group; the senior side names its squad when each window opens and a week before a finals tournament. Playing first-team football, good form and a growing reputation all help. While you are away you miss your club's matches.</p>
+  <p>The week's report follows your nation's senior side: when it is drawn into a competition (in the North American Nations League, which runs from September to March in even years, the top four seeds go straight into the November quarter-finals), its results when you are not in the matchday squad, and whether it wins a trophy or qualifies for a finals tournament. The International page shows every competition, its groups and its rounds.</p>
   <p>If you have a second nationality, choose on the International page which nation to make yourself available for. Youth matches and friendlies do not tie you; your first competitive senior match does. A one-off switch is possible only if you had no more than three competitive caps, all before 21, none at a finals tournament, and three years have passed since the last.</p>
   <h3>Honours, awards and ageing</h3>
   <p>Trophies won by a club you played for go on your list of honours: league titles (five league appearances needed), promotions, cups and continental trophies (an appearance in the competition needed), and international tournaments. At the end of each season your league hands out its awards: player of the season, young player of the season, the golden boot, the team of the season, and your club's player of the season. Every December the Golden Crown, a made-up award for the world's best player, is voted on from the past twelve months.</p>
@@ -283,6 +285,8 @@ function weekScreen() {
     return;
   }
   if (S.weekEnd && S.world.date < S.weekEnd) {
+    // (A save loaded in the middle of a week has no report yet: give the page its heading.)
+    if (!html) html = `<h2>Week of ${dateText(S.weekEnd - 6)}</h2>`;
     html += `<div class="actions"><button id="goon">Continue the week</button></div>`;
     main.innerHTML = html;
     on('goon', () => { weekReport = null; advance(); });
@@ -393,6 +397,7 @@ function reviewScreen() {
   ${sr.apps || seniorClub(S) ? `<h3>First team${sr.loan ? ' (on loan)' : ''}</h3>
   ${sr.pos ? `<p>${esc(sr.club)} finished ${ordinal(sr.pos)} in the ${esc(sr.league)}${sr.note ? `: ${esc(sr.note.toLowerCase())}` : ''}.</p>` : ''}
   <dl class="facts">${statsList(sr)}</dl>` : ''}
+  ${S.qualNote ? `<p>${esc(S.qualNote)}</p>` : ''}
   ${r.youth && r.youth.apps ? `<h3>Youth side</h3><p>${esc(r.club)} finished ${ordinal(r.youth.pos)} in the ${esc(r.youth.league)}.</p><dl class="facts">${statsList(r.youth)}</dl>` : ''}
   ${S.endNotes && S.endNotes.length ? `<h3>Honours and awards</h3>${listHtml(S.endNotes)}` : ''}
   <p>Overall rating: ${r.ovrFrom} to ${r.ovrTo}. ${esc(verdict(r))}</p>
@@ -413,7 +418,8 @@ function startNext() {
   if (!S.windowDone) {
     S.windowDone = true;
     windowNews = openWindow(S, true);
-    if (S.bids && S.bids.length) { S.phase = 'window'; autosave(); render(); return; }
+    // Under contract, the summer window is yours to use: bids, and your agent looking where you choose.
+    if (canMove(S)) { S.phase = 'window'; autosave(); render(); return; }
   }
   if (!S.summerLoanDone) {
     S.summerLoanDone = true;
@@ -456,13 +462,34 @@ function hookBids(summerTime) {
   }));
 }
 
+// Where your agent looks for a club: anywhere, at home, anywhere abroad, or one country.
+let agentWhere = 'any';
+function whereSel() {
+  const opts = [['any', 'Anywhere, at home or abroad'], ['home', `At home, in ${countryText(S.home)}`], ['abroad', 'Anywhere abroad'], ...destinations(S).map(c => [c.code, c.name])];
+  if (!opts.some(o => o[0] === agentWhere)) agentWhere = 'any';
+  return intlSel('where', 'Where should your agent look?', opts, agentWhere);
+}
+// Your agent's part of a transfer screen: the search, or (with no agent) agents to hire.
+function agentHtml(canShop, button) {
+  if (!S.agent) return `<h3>An agent</h3><p>You have no agent. An agent can look for a club for you, at home or abroad.</p>
+  <ul class="plain">${agentList(S).map((a, i) => `<li><button data-agent="${i}">Hire ${esc(agentText(a))}</button></li>`).join('')}</ul>`;
+  return canShop ? `<h3>Your agent</h3>${whereSel()}<div class="actions"><button id="shop">${esc(button)}</button></div>` : '';
+}
+function hookAgent(again) {
+  const w = document.getElementById('where');
+  if (w) w.addEventListener('change', () => { agentWhere = w.value; });
+  main.querySelectorAll('[data-agent]').forEach(b => b.addEventListener('click', () => { const t = hireAgent(S, +b.dataset.agent); addLogText(t); autosave(); again(); focusHeading(); say(t); }));
+}
+
 function windowScreen() {
   main.innerHTML = `<h2>The summer transfer window</h2>
   ${windowNews.length ? `<ul>${windowNews.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
   <h3>Bids</h3>${bidsHtml()}
-  <div class="actions">${S.agent && !S.shopDone ? '<button id="shop">Ask your agent to find a club</button>' : ''}<button id="done">Close the window and stay</button></div>`;
+  ${agentHtml(!S.shopDone, `Ask ${S.agent ? S.agent.name : 'your agent'} to find a club`)}
+  <div class="actions"><button id="done">Close the window and stay</button></div>`;
   hookBids(true);
-  on('shop', () => { const t = shopAround(S, true); windowNews = [t]; autosave(); windowScreen(); focusHeading(); });
+  hookAgent(windowScreen);
+  on('shop', () => { const t = shopAround(S, true, agentWhere); windowNews = [t]; addLogText(t); autosave(); windowScreen(); focusHeading(); });
   on('done', () => { S.phase = null; S.bids = []; S.foreign = null; startNext(); });
 }
 
@@ -509,18 +536,20 @@ function careerScreen() {
   ${S.settle > 0 ? '<dt>Settling in</dt><dd>Still adjusting to the new country</dd>' : ''}
   </dl>
   ${pro ? `<h3>Transfer window</h3>
-  ${windowOpen ? `<p>The mid-season window is open.</p>${bidsHtml()}${S.agent && !S.shopDone && !S.loan ? '<div class="actions"><button id="shop">Ask your agent to find a club</button></div>' : ''}` : '<p>The window is shut. It opens mid-season and in the summer.</p>'}
+  ${windowOpen ? `<p>The mid-season window is open. A move now takes effect straight away, abroad as well as at home.</p>${bidsHtml()}${S.agent && !S.shopDone && !S.loan ? `${whereSel()}<div class="actions"><button id="shop">Ask your agent to find a club</button></div>` : ''}` : '<p>The window is shut. It opens mid-season and in the summer.</p>'}
   <h3>Your club</h3>
   <div class="actions"><button id="newdeal">Ask for a new contract</button><button id="req">${S.request ? 'Withdraw your transfer request' : 'Hand in a transfer request'}</button></div>` : ''}
   <h3>Agents</h3>
   ${S.agent ? '<div class="actions"><button id="fire">Part ways with your agent</button></div>' : ''}
-  <p>An agent takes a cut of your wages. Better agents get you better terms, more interest from clubs, and can find you a club when the window is open.</p>
+  <p>An agent takes a cut of your wages. Better agents get you better terms and more interest from clubs, and can look for a club for you, at home or in any country abroad, when the window is open.</p>
   <ul class="plain">${agents.map((a, i) => `<li><button data-agent="${i}">Hire ${esc(agentText(a))}</button></li>`).join('')}</ul>
   ${honoursHtml()}
   ${canRetire(S) ? '<h3>Retirement</h3><p>You can hang up your boots whenever you choose.</p><div class="actions"><button id="retire">Retire</button></div>' : ''}`;
   on('retire', () => retireConfirm(careerScreen));
   hookBids(false);
-  on('shop', () => { const t = shopAround(S, false); autosave(); careerScreen(); focusHeading(); say(t); });
+  const w = document.getElementById('where');
+  if (w) w.addEventListener('change', () => { agentWhere = w.value; });
+  on('shop', () => { const t = shopAround(S, false, agentWhere); addLogText(t); autosave(); careerScreen(); focusHeading(); say(t); });
   on('newdeal', () => {
     const r = askNewContract(S);
     if (r.offer) { talks = { offer: r.offer, sign: () => { const t = signRenewal(S, r.offer); addLogText(t); say(t); }, back: () => {}, then: () => { autosave(); render(); } }; autosave(); render(); say(r.text); return; }
@@ -570,7 +599,12 @@ function decisionScreen() {
   <ul class="plain">${offers.map((o, i) => `<li><p>${esc(offerText(S, o))}${o.clubId === S.clubId ? ' (your club)' : ''}.</p>
   <div class="actions"><button data-sign="${i}">Sign</button>${o.type === 'scholar' ? '' : `<button data-ask="${i}">Negotiate</button>`}</div></li>`).join('')}</ul>`
   : '<p>No club has made you an offer.</p>'}
+  ${kind === 'renewal' ? agentHtml(!S.freeShopDone, `Ask ${S.agent ? S.agent.name : 'your agent'} to find you a club`) : ''}
   <div class="actions"><button id="decline">${offers.length ? 'Turn them all down' : 'Continue'}</button></div>`;
+  if (kind === 'renewal') {
+    hookAgent(decisionScreen);
+    on('shop', () => { const t = shopFree(S, agentWhere); addLogText(t); autosave(); decisionScreen(); focusHeading(); say(t); });
+  }
   main.querySelectorAll('[data-sign]').forEach(b => b.addEventListener('click', () => {
     const o = offers[+b.dataset.sign];
     const t = offerText(S, o);
@@ -692,6 +726,7 @@ function clubScreen() {
   <p>${esc(statusLine())}</p>
   ${R && seniorClub(S) ? `<p>First-team rival for your position: ${esc(R.first)} ${esc(R.last)}, ${R.age}, ${skillWord(R.r)}.</p>` : ''}
   ${divsOf(sc).map(e => tableHtml(e.name, tableRows(S, e), sc)).join('') || '<p>This club is outside the league system.</p>'}
+  ${contClubHtml(sc)}
   <h3>First-team fixtures and results</h3>
   <ul class="plain">${fx.map(f => `<li>${dateText(f.d)}, ${esc(f.comp)}: ${esc(f.opp)}${f.home === null ? '' : f.home ? ' (home)' : ' (away)'}${f.score ? `: ${f.score[0]}-${f.score[1]}` : ''}${f.text ? `. ${esc(f.text)}` : ''}</li>`).join('')}</ul>`;
   if (S.youth) {
@@ -705,6 +740,14 @@ function clubScreen() {
   main.innerHTML = html;
 }
 
+// Your club's continental competitions, for the Club page.
+function contClubHtml(key) {
+  const list = contStatusList(S, key);
+  const q = cccPlace(S, key);
+  if (!list.length && !(q && S.seasonOver)) return '';
+  return `<h3>Continental competitions</h3><ul class="plain">${list.map(x => `<li>${esc(x.name)}: ${esc(x.text)}.</li>`).join('')}${q && S.seasonOver ? `<li>${esc(q)}</li>` : ''}</ul>`;
+}
+
 // ---------- Tables, cups and continental competitions ----------
 
 let tableCountry = null, tableSel = 0;
@@ -714,8 +757,6 @@ function tablesScreen() {
   if (!list[tableSel]) tableSel = 0;
   const E = list[tableSel];
   const kos = knockoutsOf(S, tableCountry);
-  const confOf = { Europe: 'UEFA', 'South America': 'CONMEBOL', Asia: 'AFC', Africa: 'CAF' };
-  const conts = contSummary(S, confOf[CFG[tableCountry].conf] || 'CONCACAF');
   main.innerHTML = `<h2>Leagues and cups</h2>
   <label for="tcountry">Country</label><select id="tcountry">${PLAY_COUNTRIES.map(c => `<option value="${c.code}" ${c.code === tableCountry ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
   <label for="tsel">League</label><select id="tsel">${list.map((e, i) => `<option value="${i}" ${i === tableSel ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</select>
@@ -723,9 +764,66 @@ function tablesScreen() {
   <h3>Play-offs and cups</h3>
   ${kos.length ? kos.map(k => `<h4>${esc(k.name)}</h4>${k.log.length ? `<ul>${k.log.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Not started.</p>'}`).join('') : '<p>None this season yet.</p>'}
   <h3>Continental competitions</h3>
-  ${conts.length ? conts.map(c => `<h4>${esc(c.name)}${c.done && c.winner ? `: won by ${esc(c.winner)}` : ''}</h4>${c.log.length ? `<ul>${c.log.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '<p>Not started.</p>'}`).join('') : '<p>None running.</p>'}`;
+  ${contBrowserHtml()}`;
   document.getElementById('tcountry').addEventListener('change', e => { tableCountry = e.target.value; tableSel = 0; tablesScreen(); document.getElementById('tcountry').focus(); });
   document.getElementById('tsel').addEventListener('change', e => { tableSel = +e.target.value; tablesScreen(); document.getElementById('tsel').focus(); });
+  const ch = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('change', () => { fn(el.value); tablesScreen(); const again = document.getElementById(id); if (again) again.focus(); }); };
+  ch('cc-comp', v => { contView = { id: v, stage: null, round: null }; });
+  ch('cc-stage', v => { contView.stage = +v; contView.round = null; });
+  ch('cc-round', v => { contView.round = +v; });
+}
+
+// Every continental club competition: pick one to see where your club stands, its rounds and ties or its group
+// tables, and every club in it. Your club's competitions come first, then those of the country shown above.
+let contView = { id: null, stage: null, round: null };
+const CONF_OF = { Europe: 'UEFA', 'South America': 'CONMEBOL', Asia: 'AFC', Africa: 'CAF' };
+function contBrowserHtml() {
+  const me = seniorClub(S) || S.clubId;
+  const conf = CONF_OF[CFG[tableCountry].conf] || 'CONCACAF';
+  const comps = (S.world.cont ? S.world.cont.comps : []).filter(c => c.stages.length || Object.keys(c.entered).length)
+    .sort((a, b) => (!!b.entered[me] - !!a.entered[me]) || ((b.conf === conf) - (a.conf === conf)) || (a.done - b.done) || b.y - a.y || compName(a.key).localeCompare(compName(b.key)));
+  if (!comps.length) return '<p>None drawn yet.</p>';
+  const pick = comps.find(c => c.id === contView.id) || comps[0];
+  const title = c => `${compName(c.key)} ${c.label}${c.done ? ', finished' : ''}${c.entered[me] ? `, with ${clubName(S, me)}` : ''}`;
+  const n = k => clubName(S, k);
+  let status = '';
+  if (pick.done && pick.winner) status = `${n(pick.winner)} won it${pick.runnerUp ? `, beating ${n(pick.runnerUp)} in the final` : ''}.`;
+  else { const d = compDays(pick)[0]; status = d ? `Next matches: ${dateText(d)}.` : ''; }
+  const mine = contStatus(S, me, pick);
+  const sIdx = contView.stage !== null && pick.stages[contView.stage] ? contView.stage : pick.stages.length - 1;
+  const st = pick.stages[sIdx];
+  const keys = Object.keys(pick.entered);
+  const country = k => CFG[homeOf(parseKey(k)[0])].name;
+  keys.sort((a, b) => country(a).localeCompare(country(b)) || n(a).localeCompare(n(b)));
+  return `${intlSel('cc-comp', 'Competition', comps.map(c => [c.id, title(c)]), pick.id)}
+  ${status ? `<p>${esc(status)}</p>` : ''}
+  ${mine ? `<p>${esc(n(me))}: ${esc(mine)}.</p>` : ''}
+  ${pick.stages.length > 1 ? intlSel('cc-stage', 'Stage', pick.stages.map((x, i) => [i, x.name]), sIdx) : ''}
+  ${st ? `<h4>${esc(st.name || '')}</h4>${contStageHtml(pick, st, me)}` : '<p>Not drawn yet.</p>'}
+  ${keys.length ? `<details><summary>All ${keys.length} clubs</summary><ul>${keys.map(k => `<li${k === me ? ' class="mine"' : ''}>${esc(n(k))} (${esc(country(k))})</li>`).join('')}</ul></details>` : ''}`;
+}
+function contTieText(t) {
+  const n = k => clubName(S, k);
+  if (t.winner) return koTieText(n, t);
+  if (t.legs === 2 && t.l1) return `${n(t.h)} against ${n(t.a)}: first leg ${n(t.a)} ${t.l1[1]}, ${n(t.h)} ${t.l1[0]}; the second leg is to come.`;
+  return `${n(t.h)} against ${n(t.a)}${t.legs === 2 ? ', over two legs' : ''}.`;
+}
+function contStageHtml(comp, st, me) {
+  if (st.type === 'ko') {
+    if (!st.rounds.length) return '<p>Not drawn yet.</p>';
+    const i = contView.round !== null && st.rounds[contView.round] ? contView.round : st.rounds.length - 1;
+    const R = st.rounds[i];
+    const rsel = st.rounds.length > 1 ? intlSel('cc-round', 'Round', st.rounds.map((x, k) => [k, x.name]), i) : '';
+    const ties = R.ties.map(t => `<li${t.h === me || t.a === me ? ' class="mine"' : ''}>${esc(contTieText(t))}</li>`).join('');
+    const byes = comp.key === 'ccc' && R.name === 'Round one' && comp.data.byes && comp.data.byes.length ? `<p>Straight into the round of 16: ${esc(comp.data.byes.map(k => clubName(S, k)).join(', '))}.</p>` : '';
+    return `${rsel}<h5>${esc(R.name)}, ${R.days.map(d => esc(dateText(d))).join(' and ')}</h5><ul>${ties}</ul>${byes}`;
+  }
+  const order = st.groups.map((g, gi) => gi).sort((a, b) => (st.groups[b].includes(me) ? 1 : 0) - (st.groups[a].includes(me) ? 1 : 0));
+  return order.map(gi => {
+    const cap = st.names && st.names[gi] ? `${st.name}: ${st.names[gi]}` : st.groups.length > 1 ? `${st.name}, group ${gi + 1}` : st.name;
+    const rows = stageTable(st, gi);
+    return `<table><caption>${esc(cap)}</caption><thead><tr><th scope="col">Position</th><th scope="col">Club</th><th scope="col">Played</th><th scope="col">Won</th><th scope="col">Drawn</th><th scope="col">Lost</th><th scope="col">Goals for</th><th scope="col">Goals against</th><th scope="col">Points</th></tr></thead><tbody>${rows.map(r => `<tr${r.key === me ? ' class="mine"' : ''}><td>${r.pos}</td><th scope="row">${esc(clubName(S, r.key))}</th><td>${r.p}</td><td>${r.w}</td><td>${r.d}</td><td>${r.l}</td><td>${r.f}</td><td>${r.a}</td><td>${r.pts}</td></tr>`).join('')}</tbody></table>`;
+  }).join('');
 }
 
 // ---------- Life off the pitch ----------

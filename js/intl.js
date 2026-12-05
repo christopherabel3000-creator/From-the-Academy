@@ -126,19 +126,97 @@ export function intlDay(S, d) {
       out.push(t); S.log.unshift({ d, t });
     } else if (overall(p) >= thr - 4) { const t = `${nationName(code)} name their squad for the ${name}. You miss out.`; out.push(t); S.log.unshift({ d, t }); }
   }
-  // Tournaments won.
+  // Tournaments won (and, without you, won, lost in the final, qualified for or missed).
   const hist = w.intl.hist;
   if (I.histSeen > hist.length) I.histSeen = hist.length;
   for (let i = I.histSeen; i < hist.length; i++) {
     const h = hist[i];
+    let t = null;
     if (h.winner === code && I.played[h.id]) {
-      const t = `${I.played[h.id] === 'senior' ? nationName(code) : `${nationName(code)} ${youthSideName(code, h.key)}`} win the ${natCompName(h.key)} ${h.label}, and you played your part!`;
+      t = `${I.played[h.id] === 'senior' ? nationName(code) : `${nationName(code)} ${youthSideName(code, h.key)}`} win the ${natCompName(h.key)} ${h.label}, and you played your part!`;
       I.honours.push({ d, key: h.key, label: h.label, side: I.played[h.id] });
-      out.push(t); S.log.unshift({ d, t });
+    } else if (!YOUTH[finOf(h.key)]) {
+      const fin = { wcq: 'wc', euroq: 'euro', afconq: 'afcon' }[h.key];
+      if (h.winner === code) t = `${nationName(code)} win the ${natCompName(h.key)} ${h.label}.`;
+      else if (h.runnerUp === code) t = `${nationName(code)} lose the final of the ${natCompName(h.key)} ${h.label}.`;
+      else if (fin && h.teams && h.teams.includes(code)) t = (h.qualified || []).includes(code) ? `${nationName(code)} qualify for the ${natCompName(fin)}.` : `${nationName(code)} miss out on the ${natCompName(fin)}.`;
     }
+    if (t) { out.push(t); S.log.unshift({ d, t }); }
   }
   I.histSeen = hist.length;
+  // Senior competitions your nation has just been drawn into, and where it starts.
+  const seen = I.compSeen = I.compSeen || {};
+  for (const comp of w.intl.comps) {
+    if (comp.youth || comp.done || seen[comp.id] || !natIn(comp, code)) continue;
+    seen[comp.id] = 1;
+    const where = natStart(comp, code);
+    if (!where) continue;
+    const t = `${nationName(code)} are in the ${natCompName(comp.key)} ${comp.label}: ${where}.`;
+    out.push(t); S.log.unshift({ d, t });
+  }
+  const ids = new Set(w.intl.comps.map(c => c.id));
+  for (const k of Object.keys(seen)) if (!ids.has(k)) delete seen[k];
   return out;
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const dayText = day => { const x = new Date(day * 864e5); return `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
+function natIn(comp, code) {
+  return (comp.data && comp.data.seeds && comp.data.seeds.includes(code)) || comp.stages.some(st => st.groups ? st.groups.some(g => g.includes(code)) : st.rounds.some(R => R.ties.some(t => t.h === code || t.a === code)));
+}
+// Where a nation starts in a competition: straight into a later round as a top seed, or its group and first match
+// (or, in a competition already under way, where it stands). Null if it is already out.
+function natStart(comp, code) {
+  if (comp.winner) return null;
+  const has = t => t.h === code || t.a === code;
+  let si = -1;
+  comp.stages.forEach((st, i) => { if (st.groups ? st.groups.some(g => g.includes(code)) : st.rounds.some(R => R.ties.some(has))) si = i; });
+  if (si < 0) return comp.data && comp.data.seeds && comp.data.seeds.includes(code) ? `as one of the top four seeds, they go straight into the quarter-finals${comp.key === 'cnl' ? ' in November' : ''}` : 'they join in a later round';
+  const st = comp.stages[si];
+  if (st.groups) {
+    const gi = st.groups.findIndex(g => g.includes(code));
+    const f = st.fx.find(x => x[3] < 0 && (x[1] === code || x[2] === code));
+    const where = st.names && st.names[gi] ? st.names[gi] : st.groups.length > 1 ? `group ${gi + 1}` : st.name.toLowerCase();
+    if (f) return `${where}, ${st.fx.some(x => x[3] >= 0 && (x[1] === code || x[2] === code)) ? 'next' : 'first'} match against ${nationName(f[1] === code ? f[2] : f[1])} on ${dayText(f[0])}`;
+    return si < comp.stages.length - 1 ? null : where;
+  }
+  let R = null, t = null;
+  for (const R2 of st.rounds) for (const t2 of R2.ties) if (has(t2)) { R = R2; t = t2; }
+  if (t.winner && t.winner !== code) return null;
+  if (t.winner) return `through from the ${R.name.toLowerCase()}`;
+  return `${R.name.toLowerCase()} against ${nationName(t.h === code ? t.a : t.h)}, ${R.days.length === 2 ? 'first leg ' : ''}on ${dayText(R.days[0])}`;
+}
+
+// Your nation's senior results on a day when you were not with the squad (or not in the matchday squad), for the
+// week's report: competitions and friendlies.
+export function natResults(S, d) {
+  const w = S.world, I = S.intl;
+  if (!w.intl || !I) return [];
+  const code = I.rep;
+  if (I.games.some(g => g.d === d && g.side === nationName(code))) return [];
+  const out = [];
+  for (const r of w.intl.recent) {
+    if (r[0] < d - 3) break;
+    if (r[0] !== d || (r[2] !== code && r[3] !== code) || YOUTH[finOf(r[1])]) continue;
+    const home = r[2] === code, opp = nationName(home ? r[3] : r[2]);
+    const us = home ? r[4] : r[5], them = home ? r[5] : r[4];
+    const res = us > them ? `beat ${opp} ${us}-${them}` : us < them ? `lost ${us}-${them} to ${opp}` : `drew ${us}-${them} with ${opp}`;
+    const pens = r[6] ? `, ${r[6] === code ? 'and won' : 'and lost'} on penalties` : '';
+    out.push(`${nationName(code)}, ${natLabel(w, r[1], d, code)}: ${res}${pens}.`);
+  }
+  return out;
+}
+function natLabel(w, key, d, code) {
+  if (key === 'friendly') return 'international friendly';
+  const name = natCompName(key);
+  for (const comp of w.intl.comps) {
+    if (comp.key !== key) continue;
+    for (const st of comp.stages) {
+      if (st.fx && st.fx.some(f => f[0] === d && (f[1] === code || f[2] === code))) return `${name}, ${st.name.toLowerCase()}`;
+      if (st.rounds) for (const R of st.rounds) if (R.days.includes(d) && R.ties.some(t => t.h === code || t.a === code)) return `${name}, ${R.name.toLowerCase()}${R.days.length === 2 ? (R.days[0] === d ? ', first leg' : ', second leg') : ''}`;
+    }
+  }
+  return name;
 }
 
 // Are you away with the national team on this day (so you miss your club's match)?

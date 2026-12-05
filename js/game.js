@@ -3,11 +3,11 @@
 // matches, holds them back until you play them, and hands your results back in.
 import { rand, poisson } from './shared/rng.js';
 import { createLite, liteStep, liteHooks, CFG, liteTable, overallDiv, isSeriesDiv, annualDiv } from './shared/lite.js';
-import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder, leaguesCupPause } from './shared/continental.js';
-import { matchesOn } from './shared/comp.js';
+import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder, leaguesCupPause, campeonesFinalDay } from './shared/continental.js';
+import { matchesOn, stageTable, onDay } from './shared/comp.js';
 import { createIntl, intlAdvance } from './shared/national.js';
 import { tieLeg, tieText } from './shared/ko.js';
-import { dayNumber } from './shared/world.js';
+import { dayNumber, seasonLabel } from './shared/world.js';
 import { NAMES } from './shared/data/names.js';
 import { namesFor } from './shared/data/names2.js';
 import { pick } from './shared/rng.js';
@@ -189,6 +189,93 @@ export function contWatch(S, key, day) {
     }
   }
   return out;
+}
+
+// ---------- Your club's continental competitions, in words ----------
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const dayText = day => { const x = new Date(day * 864e5); return `${x.getUTCDate()} ${MONTHS[x.getUTCMonth()]} ${x.getUTCFullYear()}`; };
+const nth = n => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+const QUAL_ROUND = ['first qualifying round', 'second qualifying round', 'third qualifying round', 'play-off round'];
+
+// Where a club stands in a continental competition it is in: the match to come, a bye, its place in a group, how
+// it went out, or the title. Null if the club is not in it.
+export function contStatus(S, key, comp) {
+  if (!comp.entered[key]) return null;
+  const nm = k => clubName(S, k);
+  const has = t => t.h === key || t.a === key;
+  if (comp.done && comp.winner === key) return 'won it';
+  if (comp.done && comp.runnerUp === key) return `runners-up, beaten by ${nm(comp.winner)} in the final`;
+  // The last stage the club played in.
+  let si = -1;
+  comp.stages.forEach((st, i) => { if (st.type === 'ko' ? st.rounds.some(R => R.ties.some(has)) : (st.groups || []).some(g => g.includes(key))) si = i; });
+  if (si < 0) {
+    if (comp.done) return 'did not play';
+    const st = comp.stages[comp.stages.length - 1];
+    if (comp.data.byes && comp.data.byes.includes(key) && st && st.type === 'ko') {
+      const R = st.rounds[st.rounds.length - 1];
+      if (comp.key === 'ccc' && R && R.name === 'Round one') return `a bye to the round of 16, first legs on ${dayText(onDay(comp.y, [3, 3], 3))}`;
+      return 'a bye to the next round';
+    }
+    if (comp.key === 'cpc' && comp.data.mls === key) return `the final at home on ${dayText(campeonesFinalDay(comp.y))}, against the winner of the Mexican champion of champions`;
+    if (comp.data.direct && comp.data.direct.includes(key)) return 'straight into the main stage';
+    if (comp.data.qEntry && comp.data.qEntry[key]) return `entering in the ${QUAL_ROUND[comp.data.qEntry[key] - 1]}`;
+    return 'joining in a later round';
+  }
+  const st = comp.stages[si];
+  const later = si < comp.stages.length - 1;
+  if (st.type === 'ko') {
+    let R = null, t = null;
+    for (const R2 of st.rounds) for (const t2 of R2.ties) if (has(t2)) { R = R2; t = t2; }
+    const opp = nm(t.h === key ? t.a : t.h);
+    const round = R.name.toLowerCase();
+    if (t.winner && t.winner !== key) return `out in the ${round}, beaten by ${opp}`;
+    if (t.winner) return comp.done ? `went out after the ${round}` : `through from the ${round}, beating ${opp}; the next round is still to be drawn`;
+    if (t.legs === 2) {
+      if (!t.l1) return `${round} against ${opp}: first leg ${t.a === key ? 'at home' : 'away'} on ${dayText(R.days[0])}, second leg on ${dayText(R.days[1])}`;
+      const [us, them] = t.h === key ? t.l1 : [t.l1[1], t.l1[0]];
+      return `${round} against ${opp}: ${us}-${them} after the first leg, second leg ${t.h === key ? 'at home' : 'away'} on ${dayText(R.days[1])}`;
+    }
+    return `${round} against ${opp}${t.neutral ? ' at a neutral ground' : t.h === key ? ' at home' : ' away'} on ${dayText(R.days[0])}`;
+  }
+  const gi = st.groups.findIndex(g => g.includes(key));
+  const rows = stageTable(st, gi);
+  const r = rows.find(x => x.key === key);
+  const stName = st.name.toLowerCase();
+  const inWhere = st.names && st.names[gi] ? ` (${st.names[gi]})` : st.groups.length > 1 ? ` (group ${gi + 1})` : '';
+  if (later || comp.done) return `out in ${/^phase /.test(stName) ? stName : `the ${stName}`}${inWhere}, ${nth(r.pos)} of ${rows.length}`;
+  const f = st.fx.find(x => x[3] < 0 && (x[1] === key || x[2] === key));
+  const vs = f ? `against ${nm(f[1] === key ? f[2] : f[1])}${st.neutral ? '' : f[1] === key ? ' at home' : ' away'} on ${dayText(f[0])}` : '';
+  if (!r.p) return `${stName}${inWhere}${vs ? `: first match ${vs}` : ''}`;
+  return `${stName}${inWhere}: ${nth(r.pos)} of ${rows.length} with ${r.pts} ${r.pts === 1 ? 'point' : 'points'} from ${r.p} ${r.p === 1 ? 'match' : 'matches'}${vs ? `; next ${vs}` : ''}`;
+}
+
+// The continental competitions a club is in (or has just been in), newest first, with where it stands.
+export function contStatusList(S, key) {
+  if (!key || !S.world.cont) return [];
+  return S.world.cont.comps.filter(c => c.entered[key]).sort((a, b) => (a.done - b.done) || b.y - a.y)
+    .map(c => ({ comp: c, name: `${compName(c.key)} ${c.label}`, text: contStatus(S, key, c) }));
+}
+
+// After a season in a North American or Mexican top flight: a place in the next champions' cup, if the finish
+// guarantees one. The league's champions and the next four in the overall table (North America), the first two
+// in the overall table and the tournament finalists (Mexico), the first two (Canada) always get in; a club
+// further down can still go through the Leagues Cup, the open cup, the Canadian championship or as places pass
+// down. Null otherwise.
+export function cccPlace(S, key) {
+  const [code] = parseKey(key);
+  if (!['USA', 'MEX', 'CAN'].includes(code) || !S.world.cont) return null;
+  const c = clubOf(S, key);
+  if (!c || c.t !== 0) return null;
+  const fo = finishOrder(S.world, code);
+  const i = fo.order.indexOf(key);
+  const finalist = code === 'MEX' && fo.finals.some(f => f.includes(key));
+  const ok = i >= 0 && (code === 'USA' ? i < 5 : code === 'MEX' ? i < 2 || finalist : i < 2);
+  if (!ok) return null;
+  let y = new Date(S.world.date * 864e5).getUTCFullYear();
+  while (S.world.cont.made[`ccc-${y}`]) y++;
+  const why = code === 'USA' ? (i === 0 ? 'As champions' : 'With a top-five finish') : finalist ? 'As a tournament finalist' : 'With a top-two finish';
+  return `${why}, ${c.name} have a place in the ${compName('ccc')} ${y}, which is drawn in December ${y - 1}.`;
 }
 
 // Every senior fixture of your club this season (league, play-offs, cups, continental), for the club page.
@@ -479,6 +566,17 @@ export function seasonInfo(S, code) {
   const fx = Lx.divs.flatMap(d => d.fx);
   const days = fx.map(f => f[D]);
   return { label: Lx.label, season: Lx.season, start: Math.min(...days), end: Math.max(...days), seasons: Lx.history.length };
+}
+
+// The season you play in a country if you join a club there today: the one under way or about to start; when the
+// one under way is all but over (its league ends within four weeks, or only its play-offs and cup finals are left),
+// the next one, which starts once it is over (wait is set until then).
+export function joinSeason(S, code) {
+  const i = seasonInfo(S, code);
+  const d = S.world.date;
+  if (i.start >= d || i.end - d > 28) return i;
+  const y = i.season + 1;
+  return { label: CFG[code].calYear ? String(y) : seasonLabel(y), season: y, start: Math.max(i.end, d) + 1, end: Math.max(i.end, d) + 2, seasons: i.seasons, wait: true };
 }
 
 // Tables for the screens: every division of a country (and its US partners), with zones.

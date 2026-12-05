@@ -22,6 +22,7 @@ competition cch: Canadian Championship
 competition usoc: U.S. Open Cup
 competition cac: CONCACAF Central American Cup
 competition cbc: CONCACAF Caribbean Cup
+competition cpc: Campeones Cup
 competition acle: AFC Champions League Elite
 competition acl2: AFC Champions League Two
 competition cafcl: CAF Champions League

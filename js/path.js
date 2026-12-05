@@ -1,8 +1,10 @@
 // The path to a professional contract: schoolboy, scholarship at 16, the professional decision at 17,
 // release and trials, offers from other clubs, and simple contract talks.
 import { rand, randInt, pick, chance, normal, shuffle } from './shared/rng.js';
-import { clubView, nationalClubs, levelList, CFG, parseKey, homeOf } from './game.js';
+import { clubView, nationalClubs, levelList, CFG, parseKey, homeOf, joinSeason } from './game.js';
 import { overall } from './player.js';
+import { interest } from './market.js';
+import { freeOffers } from './transfers.js';
 import { seasonLabel as nmLabel } from './shared/world.js';
 const seasonLabel = (S, y) => (CFG[S.home].calYear ? String(y) : nmLabel(y));
 
@@ -156,9 +158,10 @@ export function askForMoreOld(S, offer) {
   return { ok: false, text: 'The club holds firm. That is its final offer.' };
 }
 
-// Sign an offer. A move to another club happens when the new season starts.
+// Sign an offer. A move to another club happens when the new season starts (abroad, the new country's season).
 export function sign(S, offer) {
-  S.nextContract = { ...offer, start: S.year + 1, end: S.year + offer.years };
+  const js = offer.abroad ? joinSeason(S, parseKey(offer.clubId)[0]) : null;
+  S.nextContract = js ? { ...offer, start: js.season, end: js.season + offer.years - 1 } : { ...offer, start: S.year + 1, end: S.year + offer.years };
   if (offer.bonus) S.player.money = (S.player.money || 0) + offer.bonus;
   S.offers = null;
   S.phase = null;
@@ -219,6 +222,10 @@ export function summer(S) {
   if (S.status === 'scholar' && S.contract.end === S.year) { startTrials(S, 'pro'); return 'Your scholarship is over and you have been released. Time to find a new club.'; }
   if (S.status === 'pro' && S.contract.end === S.year) {
     S.offers = buildOffers(S, 'pro', { renewal: true });
+    // Out of contract, you are free to go anywhere: clubs abroad call too.
+    const n = p.age >= 18 ? clamp(Math.round(interest(S) / 2.5 + rand() * 1.5 - 0.3), 0, 3) : 0;
+    if (n) S.offers.push(...freeOffers(S, n));
+    S.freeShopDone = false;
     S.decisionKind = 'renewal';
     S.phase = 'decision';
     return S.offers.some(o => o.clubId === S.clubId) ? 'Your contract is up. The club offers you a new one.' : 'Your contract is up and the club is letting you go.';

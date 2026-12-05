@@ -5,10 +5,10 @@ import { createPlayer, overall, trainWeek, growthSpurt, injure, INTENSITY, BACKG
 import { newMatch, quickResult } from './match.js';
 import { proDecisionDue, startProDecision, applyContract, trialVerdict } from './path.js';
 import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
-import { createWorld, stepDay, findMatch, leagueMatch, postponeAround, contWatch, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
+import { createWorld, stepDay, findMatch, leagueMatch, postponeAround, contWatch, contStatus, cccPlace, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, joinSeason, randomName,
   parseKey, homeOf, bind, CFG, dayOf } from './game.js';
 import { applyRealNames, parseNames } from './names.js';
-import { initIntl, intlDay, natMatch, awayWithNation, afterIntl } from './intl.js';
+import { initIntl, intlDay, natMatch, awayWithNation, afterIntl, natResults } from './intl.js';
 import { randomName as rn } from './game.js';
 import { initRecord, ageWeek, ageInjury, recordSenior, recordIntl, honoursWeek, seasonAwards, worldAwardDue, worldAward } from './legacy.js';
 import { initLife, lifeWeek, growthMult, injuryMult, afterFirstTeamMatch, pressAfterMatch, pressAbout } from './life.js';
@@ -126,10 +126,10 @@ export function startSeason(S) {
   const p = S.player;
   p.age = age(S);
   const code = parseKey(S.clubId)[0];
-  S.sinfo = seasonInfo(S, code);
+  S.sinfo = joinSeason(S, code);
   S.year = S.sinfo.season;
   S.label = S.sinfo.label;
-  S.youth = youthEligible(S) ? buildYouth(S) : null;
+  S.youth = youthEligible(S) && !S.sinfo.wait ? buildYouth(S) : null;
   p.season = newSeasonStats();
   p.seasonSr = newSeasonStats();
   p.seasonLg = newSeasonStats();
@@ -145,7 +145,7 @@ export function startSeason(S) {
   S.windowAsked = false; S.windowOpened = false; S.missedSr = 0; S.bids = [];
   S.seasonOver = false;
   S.hold = null; S.force = null; S.pending = null;
-  S.midCheck = false;
+  S.midCheck = false; S.qualNote = null;
   const t = firstTeamCheck(S);
   if (t) addLog(S, t);
 }
@@ -270,17 +270,31 @@ export function runWeek(S) {
     moveNews(S);
     for (const w of watch) { const t = contResultText(S, w); if (t) { S.weekNotes.push(t); addLog(S, t); } }
     for (const t of contEntries(S, club)) { S.weekNotes.push(t); addLog(S, t); }
+    for (const t of natResults(S, d)) { S.weekNotes.push(t); addLog(S, t); }
     if (S.force) { S.lastForced = S.force.res ? { ...S.force } : null; S.force = null; }
     S.hold = null;
     playYouthDay(S, d);
     if (S.world.lite.c[parseKey(S.clubId)[0]].history.length > S.sinfo.seasons && !S.seasonOver) {
+      // You joined a club abroad as its season was ending: your first season there starts now.
+      if (S.sinfo.wait) { beginWaited(S); continue; }
       S.seasonOver = true;
       const sc = seniorClub(S);
       S.endNotes = [...honoursWeek(S), ...(sc && S.player.seasonLg.apps ? seasonAwards(S, sc, finishOf(S, sc)) : [])];
+      // A place in next year's North American champions' cup, when the finish guarantees one.
+      S.qualNote = cccPlace(S, sc || S.clubId);
+      if (S.qualNote) addLog(S, S.qualNote);
       return 'season';
     }
   }
   return 'week';
+}
+
+function beginWaited(S) {
+  S.sinfo = seasonInfo(S, parseKey(S.clubId)[0]);
+  S.year = S.sinfo.season;
+  S.label = S.sinfo.label;
+  if (!S.youth && youthEligible(S)) S.youth = buildYouth(S);
+  S.windowOpened = false; S.windowAsked = false; S.midCheck = false;
 }
 
 // ---------- Your club in continental competitions ----------
@@ -327,34 +341,28 @@ function contResultText(S, w) {
 }
 
 // Continental competitions your club is in and has not been told about yet (just drawn, or already running when
-// a career from an earlier version is loaded), with its next match. A club already knocked out is passed over.
+// a career from an earlier version is loaded), with where it stands; and places your club has earned in next
+// year's champions' cup (through the Leagues Cup, the open cup, the Canadian championship or a regional cup).
 function contEntries(S, key) {
   const out = [];
   if (!key || !S.world.cont) return out;
   const seen = S.contSeen = S.contSeen || {};
-  const has = t => t.h === key || t.a === key;
-  const inStage = sg => (sg.type === 'ko' ? sg.rounds.some(R => R.ties.some(has)) : (sg.groups || []).some(g => g.includes(key)));
-  for (const comp of S.world.cont.comps) {
+  const cont = S.world.cont;
+  for (const comp of cont.comps) {
     const id = `${comp.id}|${key}`;
+    if (comp.done && !seen[`${id}|q`]) {
+      const to = ['lgc', 'cac', 'cbc'].includes(comp.key) ? comp.data.toCC : ['usoc', 'cch'].includes(comp.key) && comp.winner ? [comp.winner] : null;
+      seen[`${id}|q`] = 1;
+      if (to && to.includes(key) && !cont.made[`ccc-${comp.y + 1}`]) out.push(`${clubName(S, key)} have earned a place in the ${compName('ccc')} ${comp.y + 1} through the ${compName(comp.key)}. It is drawn in December.`);
+    }
     if (comp.done || !comp.entered[key] || seen[id]) continue;
     seen[id] = 1;
-    const st = comp.stages[comp.stages.length - 1];
-    const lost = comp.stages.some(sg => sg.type === 'ko' && sg.rounds.some(R => R.ties.some(t => has(t) && t.winner && t.winner !== key)));
-    if (lost || (st && !inStage(st) && comp.stages.slice(0, -1).some(inStage))) continue;
-    let next = '';
-    if (st && st.type === 'ko') {
-      const R = st.rounds[st.rounds.length - 1];
-      const t = R && R.ties.find(x => has(x) && !x.winner);
-      if (t) next = `: ${R.name.toLowerCase()} against ${clubName(S, t.h === key ? t.a : t.h)}, ${t.legs === 2 ? (R.leg ? 'second leg on ' : 'first leg on ') : ''}${dateText(R.days[R.leg])}`;
-      else if (!inStage(st)) next = ', joining in a later round';
-    } else if (st && st.fx) {
-      const f = st.fx.find(x => x[3] < 0 && (x[1] === key || x[2] === key));
-      if (f) next = `: ${st.name.toLowerCase()}, next against ${clubName(S, f[1] === key ? f[2] : f[1])} on ${dateText(f[0])}`;
-    }
-    out.push(`${clubName(S, key)} are in the ${compName(comp.key)} ${comp.label}${next}.`);
+    const st = contStatus(S, key, comp);
+    if (!st || /^out /.test(st)) continue;
+    out.push(`${clubName(S, key)} are in the ${compName(comp.key)} ${comp.label}: ${st}.`);
   }
   // Forget competitions that are gone.
-  const ids = new Set(S.world.cont.comps.map(c => c.id));
+  const ids = new Set(cont.comps.map(c => c.id));
   for (const k of Object.keys(seen)) if (!ids.has(k.split('|')[0])) delete seen[k];
   return out;
 }
@@ -564,15 +572,25 @@ export function youthTable(S) {
 // ---------- Moves in the mid-season window ----------
 
 export function moveNow(S, b) {
+  const prevHome = S.home;
   const r = acceptMove(S, b);
   if (typeof r === 'string') { addLog(S, r); return r; }
+  S.home = homeOf(parseKey(S.clubId)[0]);
   S.mgr = newManager(S);
   S.srival = newSeniorRival(S, S.clubId);
   S.teammatesSr = names(S, 16);
   S.youth = null;
   S.pending = null; S.hold = null;
   addLog(S, r.text);
-  return r.text;
+  if (S.home === prevHome) return r.text;
+  // Abroad: you play the rest of the new country's season (or, if it is all but over, the next one), and settle in.
+  S.sinfo = joinSeason(S, parseKey(S.clubId)[0]);
+  S.year = S.sinfo.season;
+  S.label = S.sinfo.label;
+  S.teammates = names(S, 16);
+  const t = settleIn(S, prevHome);
+  if (t) addLog(S, t);
+  return t ? `${r.text} ${t}` : r.text;
 }
 
 // ---------- Loans ----------

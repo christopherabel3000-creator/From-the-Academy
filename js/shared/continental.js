@@ -36,6 +36,7 @@ export const COMP_DEFAULTS = {
   ucl: 'European Champions Cup', uel: 'European League', uecl: 'European Conference Cup', usc: 'European Super Cup',
   lib: 'South American Champions Cup', sud: 'South American Cup',
   ccc: 'North American Champions Cup', lgc: 'North American Leagues Cup', cch: 'Canadian Club Championship', cwc: 'World Club Championship', usoc: 'American Open Cup', cac: 'Central American Club Cup', cbc: 'Caribbean Club Cup',
+  cpc: "North American Champions' Challenge",
   acle: 'Asian Elite League', acl2: 'Asian Club Cup',
   cafcl: 'African Champions Cup', cafcc: 'African Confederation Cup',
   ic: 'Intercontinental Club Cup',
@@ -1315,7 +1316,39 @@ function finish(world, comp, t) {
   if (me && (t.winner === ckey('ENG', me) || t.loser === ckey('ENG', me) || isEnglish(t.winner))) world.news.unshift({ d: world.date, text: `${name(t.winner)} win the ${compName(comp.key)}. ${final}` });
 }
 
-const PLANS = { cwc: cwcNext, usoc: openCupNext, cch: canChampNext, lgc: leaguesCupNext, ucl: uefaNext, uel: uefaNext, uecl: uefaNext, usc: uefaNext, lib: conmebolNext, sud: conmebolNext, ccc: concacafNext, cac: concacafNext, cbc: concacafNext, acle: afcNext, acl2: afcNext, cafcl: cafNext, cafcc: cafNext, ic: icNext };
+// The champions' challenge (mid-September), the annual one-off between the North American league's champions,
+// at home, and Mexico's champion of champions. When different clubs won Mexico's two tournaments, they first meet
+// in a one-off at a neutral ground in late July (the real champion of champions match); a club that won both goes
+// straight to the final. It is between the two leagues, not the confederation's: no coefficient points.
+const CPC_FINAL = [9, 16], CPC_MX = [7, 25];
+function campeonesSeason(world, y) {
+  const U = world.lite.c.USA, M = world.lite.c.MEX;
+  // (A world from before the competition was added starts with the next edition still to play.)
+  if (!U || !M || !U.history.length || !M.history.length || onDay(y, CPC_FINAL, WED) <= world.date) return;
+  const mls = finishOrder(world, 'USA').order[0];
+  const mx = finishOrder(world, 'MEX');
+  let champs = [...new Set(mx.finals.map(f => f[0]).filter(Boolean))];
+  if (!champs.length) champs = mx.order.slice(0, 1);
+  if (!mls || !champs.length) return;
+  const comp = newComp(world, 'cpc', 'CONCACAF', y, String(y));
+  comp.noCoef = true;
+  comp.data.mls = mls;
+  enter(world, comp, [mls, ...champs.slice(0, 2)]);
+  if (champs.length > 1) comp.stages.push(koStage('Mexican champion of champions', koRound('Mexican champion of champions', [champs.slice(0, 2)], [onDay(y, CPC_MX, SAT)], { neutral: true })));
+  else comp.stages.push(koStage('Final', koRound('Final', [[mls, champs[0]]], [onDay(y, CPC_FINAL, WED)])));
+}
+function campeonesNext(world, comp) {
+  const st = comp.stages[comp.stages.length - 1];
+  const R = st.rounds[st.rounds.length - 1];
+  const name = k => clubName(world, k);
+  R.ties.forEach(t => comp.log.push(`${R.name}: ${tieSummary(name, t)}`));
+  if (R.name === 'Final') return finish(world, comp, R.ties[0]);
+  st.done = true;
+  comp.stages.push(koStage('Final', koRound('Final', [[comp.data.mls, R.ties[0].winner]], [onDay(comp.y, CPC_FINAL, WED)])));
+}
+export function campeonesFinalDay(y) { return onDay(y, CPC_FINAL, WED); }
+
+const PLANS = { cpc: campeonesNext, cwc: cwcNext, usoc: openCupNext, cch: canChampNext, lgc: leaguesCupNext, ucl: uefaNext, uel: uefaNext, uecl: uefaNext, usc: uefaNext, lib: conmebolNext, sud: conmebolNext, ccc: concacafNext, cac: concacafNext, cbc: concacafNext, acle: afcNext, acl2: afcNext, cafcl: cafNext, cafcc: cafNext, ic: icNext };
 
 // ---------- The season calendar ----------
 
@@ -1323,10 +1356,14 @@ const PLANS = { cwc: cwcNext, usoc: openCupNext, cch: canChampNext, lgc: leagues
 const STARTS = [
   { k: 'uefa', md: [7, 1], fn: uefaSeason, from: 0 },
   { k: 'conmebol', md: [1, 15], fn: conmebolSeason, from: 1 },
-  { k: 'ccc', md: [1, 15], fn: championsCupSeason, from: 1 },
+  // The champions' cup is drawn in December for the next year, as the real one is (the 2027 edition on 21 December
+  // 2026), once the open cup's final (15-21 December) is played; a world from before the change has drawn it on 15
+  // January, so a year already drawn is left alone.
+  { k: 'cccd', md: [12, 22], fn: (world, y) => { if (!world.cont.made[`ccc-${y + 1}`]) championsCupSeason(world, y + 1); }, from: 0 },
   { k: 'central', md: [7, 1], fn: centralSeason, from: 0 },
   { k: 'lgc', md: [7, 15], fn: leaguesCupSeason, from: 0 },
   { k: 'cch', md: [4, 20], fn: canChampSeason, from: 1 },
+  { k: 'cpc', md: [7, 10], fn: campeonesSeason, from: 1 },
   { k: 'usoc', md: [4, 1], fn: openCupSeason, from: 1 },
   { k: 'afc', md: [8, 1], fn: afcSeason, from: 0 },
   { k: 'caf', md: [8, 20], fn: cafSeason, from: 0 },
