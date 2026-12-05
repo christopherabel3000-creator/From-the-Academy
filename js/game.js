@@ -3,7 +3,7 @@
 // matches, holds them back until you play them, and hands your results back in.
 import { rand, poisson } from './shared/rng.js';
 import { createLite, liteStep, liteHooks, CFG, liteTable, overallDiv, isSeriesDiv, annualDiv } from './shared/lite.js';
-import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder } from './shared/continental.js';
+import { createCont, contAdvance, playContDay, compName, ckey, parseKey, finishOrder, naCupDays } from './shared/continental.js';
 import { matchesOn } from './shared/comp.js';
 import { createIntl, intlAdvance } from './shared/national.js';
 import { tieLeg, tieText } from './shared/ko.js';
@@ -109,8 +109,14 @@ export function nationalClubs(S, code, { reserves = false } = {}) {
 
 const roundRule = K => (K.ruleByRound && K.ruleByRound[K.r]) || K.rule || {};
 
-// Your club's match on a day, if it has one: league, play-off, cup or continental.
+// Your club's match on a day, if it has one: continental first (should a league or cup match fall on the same day,
+// it goes ahead without you), then play-off, cup or league.
 export function findMatch(S, key, day) {
+  return contMatch(S, key, day) || leagueMatch(S, key, day);
+}
+
+// Your club's league, play-off or domestic cup match on a day.
+export function leagueMatch(S, key, day) {
   if (!key) return null;
   const [code, id] = parseKey(key);
   const Lx = S.world.lite.c[code];
@@ -146,6 +152,12 @@ export function findMatch(S, key, day) {
     if (!lg) continue;
     return { day, kind: 'cup', label: `${cup.name}, ${R.name.toLowerCase()}${t.legs === 2 ? (cup.leg ? ', second leg' : ', first leg') : ''}`, hk: ckey(code, lg.host), ak: ckey(code, lg.away), neutral: !!lg.neutral, ko: lg.ko };
   }
+  return null;
+}
+
+// Your club's continental match on a day.
+export function contMatch(S, key, day) {
+  if (!key) return null;
   if (S.world.cont) {
     for (const comp of S.world.cont.comps) {
       if (comp.done) continue;
@@ -158,6 +170,25 @@ export function findMatch(S, key, day) {
     }
   }
   return null;
+}
+
+// Your club's continental matches on a day, to report once the day is played (when you are not in them):
+// the label, where, the opponent, and what to read the result from.
+export function contWatch(S, key, day) {
+  const out = [];
+  if (!key || !S.world.cont) return out;
+  for (const comp of S.world.cont.comps) {
+    if (comp.done) continue;
+    const st = comp.stages[comp.stages.length - 1];
+    for (const m of matchesOn(comp, day)) {
+      if (m.h !== key && m.a !== key) continue;
+      let label = `${compName(comp.key)}, ${st.type === 'ko' ? m.round.name.toLowerCase() : st.name.toLowerCase()}`;
+      if (st.type === 'ko' && m.tie && m.tie.legs === 2) label += m.round.leg ? ', second leg' : ', first leg';
+      const row = st.type === 'ko' ? null : st.fx.find(f => f[0] === day && f[1] === m.h && f[2] === m.a && f[3] < 0);
+      out.push({ comp, key, label, home: m.neutral ? null : m.h === key, opp: m.h === key ? m.a : m.h, tie: m.tie || null, leg: m.round ? m.round.leg : 0, row });
+    }
+  }
+  return out;
 }
 
 // Every senior fixture of your club this season (league, play-offs, cups, continental), for the club page.
@@ -210,6 +241,18 @@ liteHooks.play = (Lx, host, away, neutral, ko) => {
   if (!(hk === F.hk && ak === F.ak) && !(hk === F.ak && ak === F.hk)) return null;
   F.used = true;
   return forced(F, hk, ko);
+};
+
+// League calendars keep their clubs' cup and continental days free, so no club has two matches on one day: the
+// North American league pauses for the Leagues Cup's first phase and plays its midweek rounds away from the
+// Champions Cup, open cup, Canadian championship and derby of the Americas; the second division and the second
+// teams keep the open cup's days free, and the Canadian league the Champions Cup's and Canadian championship's.
+const RESERVE = { USA: ['ccc', 'usoc', 'cch', 'lgc', 'ic'], USL: ['usoc'], MNP: ['usoc'], CAN: ['ccc', 'cch'] };
+liteHooks.reserve = (code, cal, y) => {
+  const comps = RESERVE[code];
+  if (!comps) return [];
+  const years = cal.endYear === y ? [y] : [y, y + 1];
+  return years.flatMap(yy => naCupDays(yy, comps));
 };
 
 // Your result (ninety minutes), then extra time and penalties if a knockout needs them.

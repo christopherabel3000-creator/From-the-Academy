@@ -5,10 +5,10 @@ import { createPlayer, overall, trainWeek, growthSpurt, injure, INTENSITY, BACKG
 import { newMatch, quickResult } from './match.js';
 import { proDecisionDue, startProDecision, applyContract, trialVerdict } from './path.js';
 import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
-import { createWorld, stepDay, findMatch, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
+import { createWorld, stepDay, findMatch, leagueMatch, contWatch, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, randomName,
   parseKey, homeOf, bind, CFG, dayOf } from './game.js';
 import { applyRealNames, parseNames } from './names.js';
-import { initIntl, intlDay, natMatch, awayWithNation, afterIntl, natDutyDay } from './intl.js';
+import { initIntl, intlDay, natMatch, awayWithNation, afterIntl } from './intl.js';
 import { randomName as rn } from './game.js';
 import { initRecord, ageWeek, ageInjury, recordSenior, recordIntl, honoursWeek, seasonAwards, worldAwardDue, worldAward } from './legacy.js';
 import { initLife, lifeWeek, growthMult, injuryMult, afterFirstTeamMatch, pressAfterMatch, pressAbout } from './life.js';
@@ -263,7 +263,12 @@ export function runWeek(S) {
       const m = ourMatch(S, d);
       if (m) { S.pending = m; return 'match'; }
     }
+    // Your club's continental matches you are not playing in (youth side, not picked, away, injured) are reported.
+    const club = seniorClub(S) || S.clubId;
+    const watch = S.hold && S.hold.kind === 'cont' && S.hold.day === d ? [] : contWatch(S, club, d);
     stepDay(S, d);
+    for (const w of watch) { const t = contResultText(S, w); if (t) { S.weekNotes.push(t); addLog(S, t); } }
+    for (const t of contEntries(S, club)) { S.weekNotes.push(t); addLog(S, t); }
     if (S.force) { S.lastForced = S.force.res ? { ...S.force } : null; S.force = null; }
     S.hold = null;
     playYouthDay(S, d);
@@ -275,6 +280,76 @@ export function runWeek(S) {
     }
   }
   return 'week';
+}
+
+// ---------- Your club in continental competitions ----------
+
+const whereText = (home, opp) => `${home === null ? 'at a neutral ground against' : home ? 'at home to' : 'away to'} ${opp}`;
+const resWord = (a, b) => (a > b ? 'won' : a < b ? 'lost' : 'drew');
+
+// A continental match of your club that was played without you, once the day is over.
+function contResultText(S, w) {
+  const club = clubName(S, w.key), opp = clubName(S, w.opp);
+  const head = `${club}, ${w.label}:`;
+  if (w.row) {
+    const f = w.row;
+    if (f[3] < 0) return null;
+    const us = f[1] === w.key ? f[3] : f[4], them = f[1] === w.key ? f[4] : f[3];
+    const pens = us === them && f[6] ? `, ${(f[6] === 'h') === (f[1] === w.key) ? 'won' : 'lost'} on penalties` : '';
+    return `${head} ${resWord(us, them)} ${us}-${them} ${whereText(w.home, opp)}${pens}.`;
+  }
+  const t = w.tie;
+  if (!t) return null;
+  const mine = pair => (w.key === t.h ? pair : [pair[1], pair[0]]);
+  if (t.legs === 2 && w.leg === 0) {
+    if (!t.l1) return null;
+    const [us, them] = mine(t.l1);
+    return `${head} ${resWord(us, them)} ${us}-${them} ${whereText(w.home, opp)}.`;
+  }
+  if (!t.l2) return null;
+  const e = t.et || [0, 0];
+  const [us, them] = mine([t.l2[0] + e[0], t.l2[1] + e[1]]);
+  let text = `${head} ${resWord(us, them)} ${us}-${them} ${whereText(w.home, opp)}${t.et ? ' after extra time' : ''}`;
+  if (t.legs === 2 && t.agg) { const [au, at] = mine([t.agg[0] + e[0], t.agg[1] + e[1]]); text += `, ${au}-${at} on aggregate`; }
+  if (t.pens) { const [pu, pt] = mine(t.pens); text += `, ${pu > pt ? 'won' : 'lost'} ${Math.max(pu, pt)}-${Math.min(pu, pt)} on penalties`; }
+  if (w.comp.done && w.comp.winner === w.key) return `${text}. ${club} win the ${compName(w.comp.key)}!`;
+  if (w.comp.done && w.comp.runnerUp === w.key) return `${text}. ${opp} win the ${compName(w.comp.key)}.`;
+  if (!t.winner) return `${text}.`;
+  const winner = t.winner === w.key ? club : opp;
+  return `${text}. ${winner} ${t.third || /third/i.test(w.label) ? 'take third place' : 'go through'}.`;
+}
+
+// Continental competitions your club is in and has not been told about yet (just drawn, or already running when
+// a career from an earlier version is loaded), with its next match. A club already knocked out is passed over.
+function contEntries(S, key) {
+  const out = [];
+  if (!key || !S.world.cont) return out;
+  const seen = S.contSeen = S.contSeen || {};
+  const has = t => t.h === key || t.a === key;
+  const inStage = sg => (sg.type === 'ko' ? sg.rounds.some(R => R.ties.some(has)) : (sg.groups || []).some(g => g.includes(key)));
+  for (const comp of S.world.cont.comps) {
+    const id = `${comp.id}|${key}`;
+    if (comp.done || !comp.entered[key] || seen[id]) continue;
+    seen[id] = 1;
+    const st = comp.stages[comp.stages.length - 1];
+    const lost = comp.stages.some(sg => sg.type === 'ko' && sg.rounds.some(R => R.ties.some(t => has(t) && t.winner && t.winner !== key)));
+    if (lost || (st && !inStage(st) && comp.stages.slice(0, -1).some(inStage))) continue;
+    let next = '';
+    if (st && st.type === 'ko') {
+      const R = st.rounds[st.rounds.length - 1];
+      const t = R && R.ties.find(x => has(x) && !x.winner);
+      if (t) next = `: ${R.name.toLowerCase()} against ${clubName(S, t.h === key ? t.a : t.h)}, ${t.legs === 2 ? (R.leg ? 'second leg on ' : 'first leg on ') : ''}${dateText(R.days[R.leg])}`;
+      else if (!inStage(st)) next = ', joining in a later round';
+    } else if (st && st.fx) {
+      const f = st.fx.find(x => x[3] < 0 && (x[1] === key || x[2] === key));
+      if (f) next = `: ${st.name.toLowerCase()}, next against ${clubName(S, f[1] === key ? f[2] : f[1])} on ${dateText(f[0])}`;
+    }
+    out.push(`${clubName(S, key)} are in the ${compName(comp.key)} ${comp.label}${next}.`);
+  }
+  // Forget competitions that are gone.
+  const ids = new Set(S.world.cont.comps.map(c => c.id));
+  for (const k of Object.keys(seen)) if (!ids.has(k.split('|')[0])) delete seen[k];
+  return out;
 }
 
 // Your match on a day: first-team (league, play-offs, cups, continental) if you are picked, otherwise the youth side's.
@@ -292,6 +367,10 @@ function ourMatch(S, d) {
   if (sc) {
     const m = findMatch(S, sc, d);
     if (m) {
+      // A league or cup match on the same day as a continental one (from a calendar made before such days were kept
+      // free) goes ahead without you.
+      const also = m.kind === 'cont' && leagueMatch(S, sc, d);
+      if (also) S.weekNotes.push(`${clubName(S, sc)} also play today in the ${also.label}. That match goes ahead without you.`);
       const R = S.loan ? S.loan.srival : S.srival;
       // Managers rotate in the early cup rounds: a young player has a better chance there.
       const cupBoost = m.kind === 'cup' && !/final|semi/i.test(m.label) ? 3 : 0;
@@ -472,38 +551,6 @@ export function youthTable(S) {
   if (!S.youth) return [];
   return Object.entries(S.youth.table).map(([id, r]) => ({ id, ...r, gd: r.gf - r.ga }))
     .sort((a, b) => b.pts - a.pts || b.gd - a.gd || b.gf - a.gf || clubName(S, a.id).localeCompare(clubName(S, b.id)));
-}
-
-// A break with no match for weeks (the summer, a winter break): you can rest until shortly before the next one.
-export function quietUntil(S) {
-  const next = [];
-  const sc = seniorClub(S) || S.clubId;
-  const [code, id] = parseKey(sc);
-  const Lx = S.world.lite.c[code];
-  for (const d of Lx.divs) for (const f of d.fx) if (f[3] < 0 && (f[1] === id || f[2] === id)) { next.push(f[0]); break; }
-  if (S.youth) for (const R of S.youth.rounds) if (R.day > S.world.date && R.games.some(g => (g.h === S.clubId || g.a === S.clubId) && g.hs === null)) { next.push(R.day); break; }
-  if (!next.length) return null;
-  const first = Math.min(...next);
-  return first - S.world.date > 21 ? first - 7 : null;
-}
-export function skipToPreseason(S) {
-  bind(S);
-  const target = quietUntil(S);
-  if (!target) return;
-  const sc = seniorClub(S);
-  // A cup or continental tie inside the break stops the rest there.
-  let days = 0;
-  while (S.world.date < target && !(sc && findMatch(S, sc, S.world.date + 1))) {
-    for (const t of intlDay(S, S.world.date + 1)) (S.weekNotes = S.weekNotes || []).push(t);
-    if (natDutyDay(S, S.world.date + 1)) break;
-    stepDay(S, S.world.date + 1); playYouthDay(S, S.world.date);
-    // Wages are paid and bills come in through the break.
-    if (++days % 7 === 0) { payWeek(S); lifeWeek(S); ageWeek(S, growthMult(S)); for (const t of honoursWeek(S)) (S.weekNotes = S.weekNotes || []).push(t); }
-  }
-  S.weekEnd = S.world.date;
-  S.player.cond = 100;
-  S.player.inj = 0;
-  S.player.age = age(S);
 }
 
 // ---------- Moves in the mid-season window ----------

@@ -254,12 +254,6 @@ export function afterIntl(S, P, st, us, them) {
   return out;
 }
 
-// Should a break stop before this day (you are with the national team, or one of your age group's sides plays)?
-export function natDutyDay(S, d) {
-  if (awayWithNation(S, d)) return true;
-  return natMatchesOn(S, d).some(x => x.youth && S.player.age <= ageLimit(x.key) && !(S.intl.camp && S.intl.camp.gid === x.comp.id && !S.intl.camp.picked));
-}
-
 // For the International page.
 export function nextNatMatches(S, n = 6) {
   const w = S.world, code = S.intl.rep, out = [];

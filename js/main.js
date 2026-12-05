@@ -3,7 +3,7 @@ import { seedRng, rngState } from './shared/rng.js';
 import { play as playSound, unlock, setSound, soundOn } from './shared/sound.js';
 import { NATIONS, NATION, PLAY_COUNTRIES, hasLeagues, randomName, clubView, levelName, levelList, nationalClubs, divisionsOf, tableRows, knockoutsOf, contSummary, clubFixtures, bind, CFG, parseKey, ckey } from './game.js';
 import { POSITIONS, POS_ORDER, BACKGROUNDS, FOCUS, INTENSITY, FREE_TIME, ATTRS, overall, skillWord, fullName } from './player.js';
-import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickOff, afterMatch, knockoutNote, seasonReview, verdict, nextSeason, youthTable, clubName, dateText, seniorClub, loanWindowOpen, askLoan, takeLoan, summerLoan, quietUntil, skipToPreseason, age as ageOf } from './career.js';
+import { moveNow, newCareer, prepareWorld, clubChoices, playWeek, runWeek, kickOff, afterMatch, knockoutNote, seasonReview, verdict, nextSeason, youthTable, clubName, dateText, seniorClub, loanWindowOpen, askLoan, takeLoan, summerLoan, age as ageOf } from './career.js';
 import { parseNames, applyRealNames, applyLabels } from './names.js';
 import { convertOldSave } from './convert.js';
 import { initRecord, careerTotals, canRetire, mustRetire, retire, hallEntry, legacyScore, legacyWord, ordinal as ord, AWARD_NAME } from './legacy.js';
@@ -123,7 +123,7 @@ function howScreen() {
   <p>If you are released, clubs invite you for trials. Each trial is one match, and you have time for three. If nothing comes of them, a club at the bottom will still take you so you can prove yourself.</p>
   <h3>The first team</h3>
   <p>The whole football world is simulated with the Ninety Minutes engine: every country's leagues in their real formats and calendars (play-offs, split seasons, Apertura and Clausura, closed leagues, promotion and relegation play-offs), every domestic cup, and every continental club competition (the US Open Cup, the Leagues Cup and the Champions Cup in North America, the European cups, the Libertadores and the rest). Every match your club plays, in any competition, is played as key moments when you are picked; extra time and penalties follow when a knockout needs them.</p>
-  <p>Your club's first team plays in that world. When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every country's leagues, play-offs, cups and continental competitions. In a long break (the summer, a winter break) you can rest until shortly before your next match.</p>
+  <p>Your club's first team plays in that world. When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every country's leagues, play-offs, cups and continental competitions. When your club gets into a continental competition, the week's report says so, and it gives the result of every continental match your club plays without you (when you are in the youth side, left out, injured or away with your country). Every week is played one at a time, breaks included, so you can keep training through the summer and the winter break.</p>
   <p>League salary rules apply: in the North American league a first-team contract is never below the league's senior minimum, and salaries there are shown by the year. Academy players in North America are not paid.</p>
   <h3>Loans</h3>
   <p>In the mid-season window you can ask to go out on loan to finish the season with another club. A manager who sees you as a regular will say no. In the summer the club may suggest a season-long loan. Playing well on loan raises your own manager's opinion of you when you return.</p>
@@ -291,12 +291,10 @@ function weekScreen() {
   const opt = (obj, sel, filter = () => true) => Object.entries(obj).filter(([k, v]) => filter(k, v)).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v.name}</option>`).join('');
   const gk = p.pos === 'GK';
   const focus = !gk && S.plan.focus === 'goalkeeping' ? 'position' : S.plan.focus;
-  const quiet = quietUntil(S);
   html += `<h2>Week of ${dateText(S.world.date + 1)}</h2>
   <p>${nextFixtures().map(esc).join(' ') || 'No matches coming up.'}</p>
   <p>You are ${word.cond(p.cond)} and ${word.mor(p.mor)}. ${esc(statusLine())}${p.inj > 0 ? ` Injured: ${esc(p.injName)}, about ${p.inj} ${p.inj === 1 ? 'week' : 'weeks'} out.` : ''}</p>
   ${canAskLoan() ? '<div class="actions"><button type="button" id="askloan">Ask to go out on loan</button></div>' : ''}
-  ${quiet ? `<div class="actions"><button type="button" id="skip">Rest until ${esc(dateText(quiet))} (no matches before then)</button></div>` : ''}
   <form id="plan">
   ${p.inj > 0 ? '<p>Training is replaced by rehab while you are injured.</p>' : `<label for="focus">Training focus</label><select id="focus">${opt(FOCUS, focus, (k, v) => !v.gkOnly || gk)}</select>
   <label for="intensity">Training intensity</label><select id="intensity">${opt(INTENSITY, S.plan.intensity)}</select>`}
@@ -305,7 +303,6 @@ function weekScreen() {
   </form>`;
   main.innerHTML = html;
   on('askloan', () => { const r = askLoan(S); autosave(); weekReport = `<h2>Loan</h2><p>${esc(r.text)}</p>`; render(); });
-  on('skip', () => { main.innerHTML = '<h2>Resting</h2>'; focusHeading(); setTimeout(() => { skipToPreseason(S); weekReport = `<h2>Back to work</h2><p>Rested and fresh. Matches are coming up.</p>`; autosave(); render(); }, 20); });
   document.getElementById('plan').addEventListener('submit', e => {
     e.preventDefault(); unlock();
     const get = id => { const el = document.getElementById(id); return el ? el.value : S.plan[id]; };

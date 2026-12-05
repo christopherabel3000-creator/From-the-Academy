@@ -19,7 +19,8 @@ for (const C of COUNTRIES) applyStrength(C.code, C.tiers, C.feeder ? C.feeder.qu
 // Hooks for a country run in full detail (see abroad.js): held(L, h, a, day) keeps our club's match back until it
 // is played on the match day screen; play(L, h, a, neutral, ko) plays a match from full squads; seasonStart and
 // seasonEnd(world, L) keep the full clubs in step with the league.
-export const liteHooks = { held: null, play: null, seasonStart: null, seasonEnd: null };
+// reserve(code, cal): days a league's calendar keeps free for its clubs' cups and continental matches.
+export const liteHooks = { held: null, play: null, seasonStart: null, seasonEnd: null, reserve: null };
 const D = 0, H = 1, A = 2, HG = 3, AG = 4;
 const wd = day => new Date(day * 86400000).getUTCDay();
 const onOrAfter = (day, w) => { while (wd(day) !== w) day++; return day; };
@@ -173,7 +174,7 @@ function inBreak(cal, day) {
 function dates(cal, start, end, n) {
   const sats = [], mids = [];
   for (let d = start; d <= end; d++) {
-    if (inBreak(cal, d)) continue;
+    if (inBreak(cal, d) || (cal.reserved && cal.reserved.has(d))) continue;
     if (wd(d) === 6) sats.push(d);
     else if (wd(d) === 3 && d > start + 14 && d < end - 14) mids.push(d);
   }
@@ -234,6 +235,9 @@ function scheduleRounds(pairs, ids) {
 
 function newSeason(world, L, y) {
   const C = CFG[L.code], cal = calendar(C, y);
+  if (liteHooks.reserve) cal.reserved = new Set(liteHooks.reserve(L.code, cal, y));
+  // Play-off and cup rounds are dated as they are drawn, so the reserved days are kept with the season.
+  L.reserved = cal.reserved && cal.reserved.size ? [...cal.reserved].sort((a, b) => a - b) : null;
   L.season = y; L.label = cal.label;
   L.divs = []; L.ko = []; L.made = {}; L.phaseWin = {}; L.tdone = C.tiers.map(() => null); L.over = false;
   const clubs = Object.values(L.clubs);
@@ -569,6 +573,7 @@ const seedOf = (rows, pos) => ({ id: rows[pos - 1].id, pos });
 
 function newKO(L, key, t, label, kind, rule, seeds, first, legsByRound, tpl) {
   const K = { key, t, label, kind, rule, seeds, rounds: [], r: 0, leg: 0, done: false, log: [], tpl, legsByRound: (legsByRound || []).slice(), winners: [], losers: [] };
+  if (L.reserved) K.avoid = L.reserved;
   L.ko.push(K); L.made[key] = true;
   pushRound(K, first.name, first.ties, first.day);
   return K;
@@ -581,7 +586,15 @@ function pushRound(K, name, pairs, day) {
   const ties = pairs.map(([x, y, extra]) => ({ h: x.id, a: y.id, hp: x.pos, ap: y.pos, hc: x.conf, legs: bo3 ? 1 : legs, bo3: bo3 || undefined, neutral: extra && extra.neutral, winner: null }));
   const n = bo3 ? 3 : legs;
   if (K.neutralFrom !== undefined && r >= K.neutralFrom) ties.forEach(x => { x.neutral = true; });
-  K.rounds.push({ name, ties, days: Array.from({ length: n }, (_, i) => day + i * 4) });
+  // A leg that would fall on a reserved day (a cup or continental date) moves to the next free day.
+  let prev = -Infinity;
+  const days = Array.from({ length: n }, (_, i) => {
+    let d = Math.max(day + i * 4, prev + 1);
+    if (K.avoid) while (K.avoid.includes(d)) d++;
+    prev = d;
+    return d;
+  });
+  K.rounds.push({ name, ties, days });
 }
 
 function better(x, y) { return x.pos <= y.pos ? [x, y] : [y, x]; }
