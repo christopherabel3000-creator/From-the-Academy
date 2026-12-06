@@ -52,33 +52,101 @@ export function minWage(c, year) {
   const v = R.seniorMin[year] || Math.round(R.seniorMin[last] * Math.pow(1 + (R.growth || 0.05), Math.max(0, year - last)));
   return Math.ceil(v / 52 / 10) * 10;
 }
-// Wages: what a player of this level is worth, capped by what the club can pay; young players earn less.
-export function marketWage(c, ovr, age, year = 2027) {
-  const worth = 300 * Math.exp((ovr - 40) / 7);
-  const cap = 300 * Math.exp((c.str - 40) / 7) * 1.3;
-  const young = age <= 18 ? 0.4 : age === 19 ? 0.5 : age === 20 ? 0.65 : age === 21 ? 0.8 : 1;
-  return Math.max(60, minWage(c, year), Math.round(Math.min(worth, cap) * young / 10) * 10);
+// ---------- What clubs pay ----------
+
+// Leagues whose clubs pay beyond (or below) what their strength alone suggests, anchored to real 2025-26 salaries
+// (roughly, a year, in the league's own money): the most its richest club pays a star (top) and the most its poorest
+// top-flight club pays its best-paid player (bottom). Clubs in between sit on that scale by their size. Some leagues
+// pay above a player's going rate (premium). In the North American league, top and bottom are what a club pays a
+// designated player; everyone else is paid out of the salary budget and allocation money.
+const PAY = {
+  ENG: { top: 27e6, bottom: 3.5e6, premium: 1.3 },
+  ESP: { top: 30e6, bottom: 1.5e6 },
+  GER: { top: 25e6, bottom: 1.5e6 },
+  ITA: { top: 20e6, bottom: 1.2e6 },
+  FRA: { top: 20e6, bottom: 0.8e6 },
+  KSA: { top: 60e6, bottom: 4e6, premium: 2.5 },
+  QAT: { top: 15e6, bottom: 1e6, premium: 2 },
+  UAE: { top: 10e6, bottom: 1e6, premium: 1.8 },
+  TUR: { top: 15e6, bottom: 1e6, premium: 1.2 },
+  POR: { top: 6e6, bottom: 0.4e6 },
+  NED: { top: 4e6, bottom: 0.4e6 },
+  BEL: { top: 3e6, bottom: 0.4e6 },
+  SCO: { top: 3e6, bottom: 0.3e6 },
+  GRE: { top: 4e6, bottom: 0.3e6 },
+  MEX: { top: 5e6, bottom: 0.8e6 },
+  BRA: { top: 8e6, bottom: 0.5e6 },
+  ARG: { top: 3e6, bottom: 0.2e6 },
+  JPN: { top: 4e6, bottom: 0.4e6 },
+  CHN: { top: 3e6, bottom: 0.5e6, premium: 1.3 },
+  USA: { top: 25e6, bottom: 3e6 },
+};
+const youngPay = age => (age <= 18 ? 0.4 : age === 19 ? 0.5 : age === 20 ? 0.65 : age === 21 ? 0.8 : 1);
+// A player's going rate in a week at a club: his level and age, and his new league's premium.
+const goingRate = (c, ovr, age) => 300 * Math.exp((ovr - 40) / 7) * youngPay(age) * ((PAY[c.code] && PAY[c.code].premium) || 1);
+// Where a club sits among the clubs of its division by size, from 0 (the smallest) to 1 (the biggest).
+function sizeRank(S, c) {
+  if (c.size == null) return 0.5;
+  const peers = nationalClubs(S, c.code).filter(x => x.code === c.code && x.t === c.t);
+  if (peers.length < 2) return 0.5;
+  const below = peers.filter(x => x.size < c.size).length, same = peers.filter(x => x.size === c.size).length;
+  return clamp((below + (same - 1) / 2) / (peers.length - 1), 0, 1);
 }
-let curYear = 2027;
-function proWage(c, ovr, age) { return marketWage(c, ovr, age, curYear); }
+// The most a club pays one player in a week. A top-flight club in the leagues above sits on its league's scale by
+// size; below the top flight, pay falls away with strength. Elsewhere, its strength sets it.
+function ceiling(S, c) {
+  const A = PAY[c.code], T = CFG[c.code] && CFG[c.code].tiers[0];
+  if (!A || !T) return 300 * Math.exp((c.str - 40) / 7) * 1.3;
+  if (c.t === 0) return A.bottom / 52 * Math.pow(A.top / A.bottom, sizeRank(S, c));
+  return Math.min(1, Math.exp((c.str - (T.quality - T.spread)) / 5)) * A.bottom / 52;
+}
+// The North American league's allocation-money ceiling, a year: the maximum budget charge plus a million.
+function tamMax(year) {
+  const R = CFG.USA.roster, tab = R.maxCharge;
+  const last = Math.max(...Object.keys(tab).map(Number));
+  return (tab[year] || Math.round(tab[last] * Math.pow(1 + (R.growth || 0.05), Math.max(0, year - last)))) + 1e6;
+}
+const capped = c => c.code === 'USA' && c.t === 0;
+// The most a club can pay you in a week, by its league's rules: in the North American league, up to the allocation
+// money ceiling out of the budget, and above it as a designated player, with no limit but the club's own.
+function clubMax(S, c, going, year) {
+  if (capped(c) && going <= tamMax(year) / 52) return Math.max(going, tamMax(year) / 52);
+  return ceiling(S, c);
+}
+// Wages: a player's going rate, as far as the club can pay.
+export function marketWage(S, c, ovr, age, year = S.year + 1) {
+  const going = goingRate(c, ovr, age);
+  return Math.max(60, minWage(c, year), Math.round(Math.min(going, clubMax(S, c, going, year)) / 10) * 10);
+}
+// The most a club will go to for you, in talks or to keep you: up to 45% above your going rate, within what it can
+// pay.
+export function mostFor(S, c, ovr = overall(S.player), age = S.player.age + 1, year = S.year + 1) {
+  const going = goingRate(c, ovr, age);
+  return Math.max(minWage(c, year), Math.round(Math.min(going * 1.45, clubMax(S, c, going * 1.45, year)) / 10) * 10);
+}
 const agentStars = S => (S.agent ? S.agent.stars : 0);
 
-// How the club sees you: ability against its youth level, the coach's opinion, form and (for a scholarship) school.
-function standing(S, c, kind) {
+// How a club sees you: ability against the level it judges you by, what the coach (at your own club, once you are in
+// the first team, the manager) thinks of you, form (in the first team, once you have played there) and (for a
+// scholarship) school.
+export function standing(S, c, kind) {
   const p = S.player;
-  const avg = p.season.apps ? p.season.rsum / p.season.apps : 6.3;
-  let s = overall(p) - bar(c, p.age) + (p.opinion - 50) / 6 + (avg - 6.5) * 3 + normal() * 1.5;
+  const sea = p.seasonSr && p.seasonSr.apps >= 3 ? p.seasonSr : p.season;
+  const avg = sea.apps ? sea.rsum / sea.apps : 6.3;
+  const op = S.ft && S.mgr && c.id === S.clubId ? S.mgr.opinion : p.opinion;
+  let s = overall(p) - bar(c, p.age) + (op - 50) / 6 + (avg - 6.5) * 3 + normal() * 1.5;
   if (kind === 'scholar') s += (p.edu - 50) / 15;
   return s;
 }
 
 export function makeOffer(S, c, kind, st, extra = {}) {
   const p = S.player;
-  curYear = S.year + 1;
   if (kind === 'scholar') return { clubId: c.id, type: 'scholar', wage: scholarWage(c), years: 2, st, asked: false, patience: 0 };
-  const wage = Math.max(minWage(c, curYear), Math.round(proWage(c, overall(p), p.age + 1) * (1 + 0.04 * agentStars(S)) * (0.9 + clamp(st, -3, 6) / 30) / 10) * 10);
+  const year = S.year + 1, ovr = overall(p), age = p.age + 1;
+  const max = mostFor(S, c, ovr, age, year);
+  const wage = Math.min(max, Math.max(minWage(c, year), Math.round(marketWage(S, c, ovr, age, year) * (1 + 0.04 * agentStars(S)) * (0.9 + clamp(st, -3, 6) / 30) / 10) * 10));
   return {
-    clubId: c.id, type: 'pro', wage, years: p.age >= 30 ? 1 + (st > 3 ? 1 : 0) : st > 4 ? 4 : st > 1 ? 3 : 2, st,
+    clubId: c.id, type: 'pro', wage, max, years: p.age >= 30 ? 1 + (st > 3 ? 1 : 0) : st > 4 ? 4 : st > 1 ? 3 : 2, st,
     bonus: Math.round(wage * (2 + rand() * 6) / 10) * 10, clause: null, promise: null, asks: 0, patience: 3, ...extra,
   };
 }
@@ -98,10 +166,10 @@ export function negotiate(S, offer, what) {
   // Every request makes the next one harder, and a club will only stretch so far above its first offer.
   offer.base = offer.base || offer.wage;
   const over = what === 'wage' ? offer.wage / offer.base - 1 : 0;
-  if (what === 'wage' && over >= 0.45) { offer.patience = 0; return { ok: false, text: 'The club will not go any higher on wages. That is its final offer.' }; }
+  if (what === 'wage' && (over >= 0.45 || (offer.max && offer.wage >= offer.max))) { offer.patience = 0; return { ok: false, text: 'The club will not go any higher on wages. That is its final offer.' }; }
   const pr = sig((clamp(offer.st, -4, 6) * 0.5 + agentStars(S) * 0.6 - offer.asks * 1.5 - need + 1 - over * 12) / 2);
   if (chance(pr)) {
-    if (what === 'wage') offer.wage = Math.round(offer.wage * (1.08 + rand() * 0.12) / 10) * 10;
+    if (what === 'wage') { offer.wage = Math.min(offer.max || Infinity, Math.round(offer.wage * (1.08 + rand() * 0.12) / 10) * 10); offer.note = null; }
     if (what === 'years') offer.years = Math.min(5, offer.years + 1);
     if (what === 'shorter') offer.years = Math.max(1, offer.years - 1);
     if (what === 'bonus') offer.bonus = Math.round((offer.bonus || 0) * 1.5 + offer.wage * 2);
@@ -221,6 +289,7 @@ export function summer(S) {
   }
   if (S.status === 'scholar' && S.contract.end === S.year) { startTrials(S, 'pro'); return 'Your scholarship is over and you have been released. Time to find a new club.'; }
   if (S.status === 'pro' && S.contract.end === S.year) {
+    S.stayOffer = null;
     S.offers = buildOffers(S, 'pro', { renewal: true });
     // Out of contract, you are free to go anywhere: clubs abroad call too.
     const n = p.age >= 18 ? clamp(Math.round(interest(S) / 2.5 + rand() * 1.5 - 0.3), 0, 3) : 0;
@@ -228,9 +297,38 @@ export function summer(S) {
     S.freeShopDone = false;
     S.decisionKind = 'renewal';
     S.phase = 'decision';
+    keepUp(S);
     return S.offers.some(o => o.clubId === S.clubId) ? 'Your contract is up. The club offers you a new one.' : 'Your contract is up and the club is letting you go.';
   }
   return null;
+}
+
+// A club that wants to keep you matches the best wage another club offers, as far as it can go. Returns a line to
+// say so, or null when there is nothing new to match.
+export function matchRivals(S, own, rivals) {
+  if (!own || own.st < 2 || own.gone) return null;
+  const best = Math.max(0, ...rivals.filter(o => o && o.type === 'pro' && !o.gone).map(o => o.wage));
+  const most = own.max || mostFor(S, clubById(S, own.clubId));
+  if (best <= own.wage || best <= (own.matched || 0)) return null;
+  own.matched = best;
+  const name = clubById(S, own.clubId).name;
+  const raise = most > own.wage;
+  if (raise) {
+    own.wage = Math.min(best, most);
+    own.base = Math.max(own.base || 0, own.wage);
+  }
+  const matched = raise && own.wage >= best;
+  // A short note to go with the offer, and a line for the news.
+  own.note = !raise ? 'They want to keep you, but cannot go any higher.' : matched ? 'They want to keep you, and have matched the best wage you were offered.' : 'They want to keep you, and have gone as high as they can.';
+  return !raise ? `${name} cannot go higher than ${wageText(S, own.wage)} to keep you.`
+    : matched ? `${name} will match the best wage you have been offered: ${wageText(S, own.wage)}.`
+    : `${name} will go as high as they can to keep you: ${wageText(S, own.wage)}.`;
+}
+// Out of contract: your club's offer against everyone else's.
+export function keepUp(S) {
+  const offers = S.offers || [];
+  const own = offers.find(o => o.clubId === S.clubId && o.type === 'pro');
+  return matchRivals(S, own, offers.filter(o => o !== own));
 }
 
 // Turn every offer down (or have none): released, then trials.
@@ -291,7 +389,7 @@ export function fallback(S) {
     S.phase = null;
     return `No club offered you a scholarship. ${c.name} take you on amateur terms; their coaches will look at you again next summer.`;
   }
-  S.nextContract = { clubId: c.id, type: 'pro', wage: proWage(c, overall(p), p.age + 1), years: 1, start: S.year + 1, end: S.year + 1 };
+  S.nextContract = { clubId: c.id, type: 'pro', wage: marketWage(S, c, overall(p), p.age + 1), years: 1, start: S.year + 1, end: S.year + 1 };
   S.phase = null;
   return `No club offered you a deal from your trials. ${c.name} give you a one-year contract to prove yourself.`;
 }

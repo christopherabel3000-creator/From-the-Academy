@@ -87,7 +87,7 @@ export function clubView(S, key) {
   const c = clubOf(S, key);
   if (!c) return null;
   const [code] = parseKey(key);
-  return { id: key, key, code, name: c.name, town: c.town, str: c.str, t: c.t, level: levelOf(S, key), pa: !!c.pa };
+  return { id: key, key, code, name: c.name, town: c.town, str: c.str, t: c.t, size: c.size, level: levelOf(S, key), pa: !!c.pa };
 }
 
 // Every club of a country (the US with its second division and second teams), with keys and national levels.
@@ -99,7 +99,7 @@ export function nationalClubs(S, code, { reserves = false } = {}) {
     for (const c of Object.values(Lx.clubs)) {
       if (c.pa && !reserves) continue;
       const key = ckey(cc, c.id);
-      out.push({ id: key, key, code: cc, name: c.name, town: c.town, str: c.str, t: c.t, level: levelOf(S, key), pa: !!c.pa, feeder: c.t >= CFG[cc].tiers.length });
+      out.push({ id: key, key, code: cc, name: c.name, town: c.town, str: c.str, t: c.t, size: c.size, level: levelOf(S, key), pa: !!c.pa, feeder: c.t >= CFG[cc].tiers.length });
     }
   }
   return out;

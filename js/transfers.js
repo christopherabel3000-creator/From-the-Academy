@@ -2,7 +2,7 @@
 import { rand, chance, shuffle } from './shared/rng.js';
 import { overall } from './player.js';
 import { clubView, randomName, CFG, parseKey, homeOf, joinSeason } from './game.js';
-import { makeOffer, playerValue, money, marketWage, wageText } from './path.js';
+import { makeOffer, playerValue, money, marketWage, wageText, standing, matchRivals } from './path.js';
 import { interest, domesticBuyers, foreignBuyers, countryText } from './market.js';
 import { langGroup } from './shared/data/names2.js';
 import { seasonLabel } from './shared/world.js';
@@ -48,14 +48,47 @@ export function canMove(S) { return !!(S.contract && S.contract.type === 'pro' &
 export function openWindow(S, summer) {
   S.bids = [];
   S.shopDone = false;
+  S.stayOffer = null;
   if (!canMove(S)) return [];
   const news = [];
+  const stay = clubOffer(S, summer);
+  if (stay) news.push(stay);
   const n = clamp(Math.round(interest(S) / 2.2 + rand() * 1.5 - 0.5), 0, 4);
   S.pressInterest = 0;
   if (!n) return news;
   const pool = [...domesticBuyers(S).slice(0, 5).map(c => ({ c, code: c.code })), ...foreignBuyers(S).slice(0, 5)];
   for (const { c, code } of shuffle(pool).slice(0, n)) news.push(bid(S, c, code, summer));
+  const m = matchBids(S);
+  if (m) news.push(m);
   return news;
+}
+
+// When a window opens, your club offers you a new contract if it values you: in the last season of your contract,
+// so as not to lose you for nothing, or (in the summer) when you are worth far more than you earn. The offer stands
+// until you sign it or the next window opens. Returns a line.
+function clubOffer(S, summer) {
+  const c = S.contract;
+  if (!c || c.type !== 'pro' || S.request || S.loan || S.nextContract) return null;
+  const p = S.player;
+  const me = clubById(S, S.clubId);
+  const left = yearsLeft(S);
+  const worth = marketWage(S, me, overall(p), p.age + 1);
+  const st = standing(S, me, 'pro');
+  const ending = left === 1 && st > 2;
+  const raise = summer && left >= 2 && st > 3 && worth > c.wage * 1.35;
+  if (!ending && !raise) return null;
+  const o = makeOffer(S, me, 'pro', st, { clubName: me.name, renewNow: true, stay: true });
+  if (raise) o.wage = Math.max(o.wage, Math.round(c.wage * 1.1 / 10) * 10);
+  o.base = o.wage;
+  S.stayOffer = o;
+  return ending ? `${me.name} want to keep you, and offer you a new contract before yours runs out: ${wageText(S, o.wage)}.`
+    : `${me.name} offer you a new contract, to reward your progress: ${wageText(S, o.wage)}.`;
+}
+// Clubs have bid and offered you terms: your club, if it has offered you a new contract, matches the best of them as
+// far as it can go. Returns a line, or null.
+export function matchBids(S) {
+  const rivals = (S.bids || []).filter(b => b.accepted && b.offer).map(b => b.offer);
+  return S.stayOffer && rivals.length ? matchRivals(S, S.stayOffer, rivals) : null;
 }
 
 // One bid: the fee, and your club's answer.
@@ -83,7 +116,7 @@ function bid(S, c, code, summer) {
   return accepted ? `${where} bid ${money(S, fee)} for you, and ${me.name} accept. You can talk terms.` : `${where} bid ${money(S, fee)} for you. ${me.name} turn it down.`;
 }
 // What a club abroad pays: its offer, give or take what the going rate is in that country this year.
-function abroadWage(S, o) { return Math.round(o.wage * (0.92 + rand() * 0.16) / 10) * 10; }
+function abroadWage(S, o) { return Math.min(o.max || Infinity, Math.round(o.wage * (0.92 + rand() * 0.16) / 10) * 10); }
 
 // Where your agent can look: 'any' (at home and abroad), 'home', 'abroad' or a country's code.
 function placeText(S, where) {
@@ -108,6 +141,8 @@ export function shopAround(S, summer, where = 'any') {
   const pool = searchPool(S, where).filter(x => !(S.bids || []).some(b => b.clubId === x.c.id)).slice(0, 5);
   const lines = [];
   for (const x of pool) if (chance(0.25 + S.agent.stars * 0.1)) lines.push(bid(S, x.c, x.code, summer));
+  const m = lines.length ? matchBids(S) : null;
+  if (m) lines.push(m);
   S.shop = false;
   const place = placeText(S, where);
   if (!pool.length) return `${S.agent.name} could not find a club ${place} at your level.`;
@@ -163,6 +198,7 @@ export function setRequest(S, on) {
 export function acceptMove(S, b) {
   const o = b.offer;
   S.bids = [];
+  S.stayOffer = null;
   S.request = false; S.broken = false;
   S.player.money = (S.player.money || 0) + (o.bonus || 0);
   const js = o.abroad ? joinSeason(S, parseKey(o.clubId)[0]) : null;
@@ -188,7 +224,7 @@ export function askNewContract(S) {
   S.askedContract = S.year;
   const p = S.player;
   const me = clubById(S, S.clubId);
-  const worth = marketWage(me, overall(p), p.age, S.year);
+  const worth = marketWage(S, me, overall(p), p.age, S.year);
   const op = S.ft ? S.mgr.opinion : p.opinion;
   if (!S.contract || S.contract.type !== 'pro') return { text: 'You are not on a professional contract.' };
   if (worth < S.contract.wage * 1.15 || op < 50) {
@@ -200,10 +236,15 @@ export function askNewContract(S) {
   return { offer, text: 'The club agrees to talk about a new contract.' };
 }
 
-// A new deal with your own club, starting now.
+// A new deal with your own club: in the season, starting now; in the summer, from next season. Any club that had
+// agreed a fee for you has to start again.
 export function signRenewal(S, o) {
   S.player.money = (S.player.money || 0) + (o.bonus || 0);
-  S.contract = { type: 'pro', clubId: S.clubId, wage: o.wage, start: S.year, end: S.year + o.years - 1, promise: o.promise || null, clause: o.clause || null };
+  const start = S.seasonOver ? S.year + 1 : S.year;
+  S.contract = { type: 'pro', clubId: S.clubId, wage: o.wage, start, end: start + o.years - 1, promise: o.promise || null, clause: o.clause || null };
+  S.stayOffer = null;
+  S.broken = false;
+  for (const b of S.bids || []) if (b.accepted && b.offer) { b.offer.gone = true; b.renewed = true; }
   return `You sign a new contract: ${wageText(S, o.wage)} to the end of the ${labelOf(S, S.contract.end)} season.`;
 }
 

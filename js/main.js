@@ -14,7 +14,7 @@ import { tieText as koTieText } from './shared/ko.js';
 import * as store from './storage.js';
 import { initLife, LIFE_CHOICES, LIFE_LABELS, allowed, lifeCost, livingCost, familyHelp, acceptSponsor, declineSponsor, answerPress, personality, repWord, fansWord, imageWord } from './life.js';
 import { runToNext, choose, scoreLine } from './match.js';
-import { migrate, summer, negotiate, sign, declineAll, trialMatch, fallback, offerText, contractText, money, PROMISES } from './path.js';
+import { migrate, summer, negotiate, sign, declineAll, trialMatch, fallback, offerText, contractText, money, PROMISES, keepUp } from './path.js';
 import { agentList, hireAgent, fireAgent, agentText, myValue, yearsLeft, openWindow, canMove, shopAround, shopFree, setRequest, acceptMove, askNewContract, signRenewal, checkPromise } from './transfers.js';
 import { destinations, countryText } from './market.js';
 
@@ -151,12 +151,12 @@ function howScreen() {
   <h3>The first team</h3>
   <p>The whole football world is simulated with the Ninety Minutes engine: every country's leagues in their real formats and calendars (play-offs, split seasons, Apertura and Clausura, closed leagues, promotion and relegation play-offs), every domestic cup, and every continental club competition (the US Open Cup, the Leagues Cup, the Campeones Cup and the Champions Cup in North America, the European cups, the Libertadores and the rest). Every match your club plays, in any competition, is played as key moments when you are picked; extra time and penalties follow when a knockout needs them.</p>
   <p>Your club's first team plays in that world. When you are close to the first team's level, the manager calls you up to the squad. From then on he picks you, puts you on the bench or leaves you out each match, judging you against your first-team rival. When you are not in the matchday squad, you drop down to the youth side to keep your sharpness. The Tables page shows every country's leagues, play-offs and cups, and every continental competition: pick one to see where your club stands, its rounds and ties or its group tables, the clubs with a bye, and every club in it. The Club page lists your club's continental competitions and where it stands in each. A league match that clashes with one of your club's cup or continental matches (on the same day, or the day before or after) is postponed to a free midweek, and a play-off round that clashes is put back a few days; the week's report tells you when your club's match moves. When your club gets into a continental competition, the week's report says so (with any bye to a later round), and it gives the result of every continental match your club plays without you (when you are in the youth side, left out, injured or away with your country). The North American Champions Cup is drawn in December and played from February to the end of May. Your club's places come from the season before: the league's champions and the next four in the overall table, the top three in the Leagues Cup, and the open cup and Canadian championship winners. The end-of-season review and the week's report say when your club has earned one. Every week is played one at a time, breaks included, so you can keep training through the summer and the winter break.</p>
-  <p>League salary rules apply: in the North American league a first-team contract is never below the league's senior minimum, and salaries there are shown by the year. Academy players in North America are not paid.</p>
+  <p>What a club offers you follows your ability, your age and what the club can afford. Leagues pay very differently: the biggest clubs in England, Spain, Germany, Italy, France and Saudi Arabia pay far more than the smallest, and the bigger the club, the more it can pay. Clubs in some leagues (England, Saudi Arabia, Qatar, the Emirates, Turkey and China) pay above the going rate to bring players in. League salary rules apply: in the North American league a first-team contract is never below the league's senior minimum; a player worth more than the allocation money ceiling becomes a designated player, paid as much as his club can afford, from about three million dollars a year at the smallest clubs to twenty-five million at the biggest. Salaries there are shown by the year. Academy players in North America are not paid.</p>
   <h3>Loans</h3>
   <p>In the mid-season window you can ask to go out on loan to finish the season with another club. A manager who sees you as a regular will say no. In the summer the club may suggest a season-long loan. Playing well on loan raises your own manager's opinion of you when you return.</p>
   <h3>Agents, contracts and transfers</h3>
   <p>The Career page shows your contract, your market value and your savings. An agent takes a cut of your wages; a better agent gets you better terms, more interest from clubs, and can go looking for a club for you when the window is open.</p>
-  <p>Transfer windows open mid-season and in the summer. Clubs bid for you, at home and abroad, and your club accepts or turns each bid down. In either window you can ask your agent to look for a club anywhere, at home, anywhere abroad or in one country you choose. A mid-season move takes effect straight away; abroad, you join the new country's season where it is (if it is about to end, your first season there is the next one). When your contract runs out you are free to go: clubs abroad make offers too, and your agent can look for a club for you. A release clause forces your club's hand. When a bid is accepted you talk terms: ask for a higher wage, a longer or shorter contract, a bigger signing bonus, a release clause, or a promised role. Every request makes the next one harder, and a club that runs out of patience walks away; your own club just gives its final word. You can ask your club for a new contract once a season, or hand in a transfer request, which makes the club more willing to sell but costs you the manager's goodwill.</p>
+  <p>Transfer windows open mid-season and in the summer. Clubs bid for you, at home and abroad, and your club accepts or turns each bid down. In either window you can ask your agent to look for a club anywhere, at home, anywhere abroad or in one country you choose. A mid-season move takes effect straight away; abroad, you join the new country's season where it is (if it is about to end, your first season there is the next one). When your contract runs out you are free to go: clubs abroad make offers too, and your agent can look for a club for you. A release clause forces your club's hand. When a bid is accepted you talk terms: ask for a higher wage, a longer or shorter contract, a bigger signing bonus, a release clause, or a promised role. Every request makes the next one harder, and a club that runs out of patience walks away; your own club just gives its final word. You can ask your club for a new contract once a season, or hand in a transfer request, which makes the club more willing to sell but costs you the manager's goodwill. A club that values you pays to keep you, as far as it can afford: when a window opens in the last season of your contract, it offers you a new one, and in the summer it offers a raise when you are worth far more than you earn. Its offer is on the Career page until you sign it or the next window opens. When other clubs offer you more, in a window or when your contract runs out, your club matches the best wage as far as it can go, and says when it can go no higher. Signing a new contract with your club ends any bid it had accepted.</p>
   <p>A promised role is checked at the end of the season against your first-team starts. If the club breaks its word you are unhappy, and other clubs know it. Moving to a country with a different language takes a few months to settle in.</p>
   <h3>Life off the pitch</h3>
   <p>The Life page shows your money each week (wages, your agent's cut, sponsors, and your living costs and lifestyle), your reputation, what the fans think of you, your public image and your personality. Choose your home, diet, personal trainer, social life, hobby and car: a better home, diet and trainer help you recover and grow; a lively social life lifts your mood but costs fitness and can land you in the papers. Under 18 you live with your family or in the club's digs. Run out of money and you will have to sell up.</p>
@@ -473,7 +473,21 @@ let talks = null; // { offer, sign(), back(), then() }
 
 function bidsHtml() {
   const bids = S.bids || [];
-  return bids.length ? `<ul class="plain">${bids.map((b, i) => `<li>${esc(b.clubName)}${b.abroadName ? ` (${esc(b.abroadName)})` : ''}: bid ${esc(money(S, b.fee))}, ${b.accepted ? (b.offer && !b.offer.gone ? `accepted. <button data-terms="${i}">Talk terms with ${esc(b.clubName)}</button>` : 'accepted, but they have walked away.') : 'turned down by your club.'}</li>`).join('')}</ul>` : '<p>No bids so far.</p>';
+  return bids.length ? `<ul class="plain">${bids.map((b, i) => `<li>${esc(b.clubName)}${b.abroadName ? ` (${esc(b.abroadName)})` : ''}: bid ${esc(money(S, b.fee))}, ${b.accepted ? (b.offer && !b.offer.gone ? `accepted. <button data-terms="${i}">Talk terms with ${esc(b.clubName)}</button>` : b.renewed ? 'accepted, but you have since signed a new contract with your club.' : 'accepted, but they have walked away.') : 'turned down by your club.'}</li>`).join('')}</ul>` : '<p>No bids so far.</p>';
+}
+// Your club's offer of a new contract, until you sign it or the next window opens.
+function stayHtml() {
+  const o = S.stayOffer;
+  if (!o || o.gone) return '';
+  return `<h3>Your club's offer</h3><p>${esc(offerText(S, o))}.${o.note ? ` ${esc(o.note)}` : ''}</p>
+  <div class="actions"><button id="stayterms">Talk terms with ${esc(o.clubName)}</button></div>`;
+}
+function hookStay(then) {
+  on('stayterms', () => {
+    const o = S.stayOffer;
+    talks = { offer: o, sign: () => { const t = signRenewal(S, o); addLogText(t); say(t); }, back: () => {}, then };
+    render();
+  });
 }
 function hookBids(summerTime) {
   main.querySelectorAll('[data-terms]').forEach(btn => btn.addEventListener('click', () => {
@@ -513,10 +527,12 @@ function hookAgent(again) {
 function windowScreen() {
   main.innerHTML = `<h2>The summer transfer window</h2>
   ${windowNews.length ? `<ul>${windowNews.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+  ${stayHtml()}
   <h3>Bids</h3>${bidsHtml()}
   ${agentHtml(!S.shopDone, `Ask ${S.agent ? S.agent.name : 'your agent'} to find a club`)}
   <div class="actions"><button id="done">Close the window and stay</button></div>`;
   hookBids(true);
+  hookStay(() => { autosave(); render(); });
   hookAgent(windowScreen);
   on('shop', () => { const t = shopAround(S, true, agentWhere); windowNews = [t]; addLogText(t); autosave(); windowScreen(); focusHeading(); });
   on('done', () => { S.phase = null; S.bids = []; S.foreign = null; startNext(); });
@@ -566,8 +582,8 @@ function careerScreen() {
   </dl>
   ${pro ? `<h3>Transfer window</h3>
   ${windowOpen ? `<p>The mid-season window is open. A move now takes effect straight away, abroad as well as at home.</p>${bidsHtml()}${S.agent && !S.shopDone && !S.loan ? `${whereSel()}<div class="actions"><button id="shop">Ask your agent to find a club</button></div>` : ''}` : '<p>The window is shut. It opens mid-season and in the summer.</p>'}
-  <h3>Your club</h3>
-  <div class="actions"><button id="newdeal">Ask for a new contract</button><button id="req">${S.request ? 'Withdraw your transfer request' : 'Hand in a transfer request'}</button></div>` : ''}
+  ${stayHtml() || '<h3>Your club</h3>'}
+  <div class="actions">${S.stayOffer ? '' : '<button id="newdeal">Ask for a new contract</button>'}<button id="req">${S.request ? 'Withdraw your transfer request' : 'Hand in a transfer request'}</button></div>` : ''}
   <h3>Agents</h3>
   ${S.agent ? '<div class="actions"><button id="fire">Part ways with your agent</button></div>' : ''}
   <p>An agent takes a cut of your wages. Better agents get you better terms and more interest from clubs, and can look for a club for you, at home or in any country abroad, when the window is open.</p>
@@ -576,6 +592,7 @@ function careerScreen() {
   ${canRetire(S) ? '<h3>Retirement</h3><p>You can hang up your boots whenever you choose.</p><div class="actions"><button id="retire">Retire</button></div>' : ''}`;
   on('retire', () => retireConfirm(careerScreen));
   hookBids(false);
+  hookStay(() => { autosave(); render(); });
   const w = document.getElementById('where');
   if (w) w.addEventListener('change', () => { agentWhere = w.value; });
   on('shop', () => { const t = shopAround(S, false, agentWhere); addLogText(t); autosave(); careerScreen(); focusHeading(); say(t); });
@@ -622,17 +639,20 @@ function decisionScreen() {
   const title = kind === 'scholar' ? 'Scholarship decision' : kind === 'pro' ? 'Professional contract decision' : 'Contract decision';
   const offers = S.offers || [];
   const intro = summerNote || (kind === 'pro' ? '' : '');
+  // Your club matches anything better that has come in since: an agent's find, or terms talked up elsewhere.
+  const keep = kind === 'renewal' ? keepUp(S) : null;
+  if (keep) { addLogText(keep); say(keep); }
   main.innerHTML = `<h2>${title}</h2>
   ${intro ? `<p>${esc(intro)}</p>` : ''}
   ${offers.length ? `<p>${offers.length === 1 ? 'You have one offer.' : `You have ${offers.length} offers.`}</p>
-  <ul class="plain">${offers.map((o, i) => `<li><p>${esc(offerText(S, o))}${o.clubId === S.clubId ? ' (your club)' : ''}.</p>
+  <ul class="plain">${offers.map((o, i) => `<li><p>${esc(offerText(S, o))}${o.clubId === S.clubId ? ' (your club)' : ''}.${o.note ? ` ${esc(o.note)}` : ''}</p>
   <div class="actions"><button data-sign="${i}">Sign</button>${o.type === 'scholar' ? '' : `<button data-ask="${i}">Negotiate</button>`}</div></li>`).join('')}</ul>`
   : '<p>No club has made you an offer.</p>'}
   ${kind === 'renewal' ? agentHtml(!S.freeShopDone, `Ask ${S.agent ? S.agent.name : 'your agent'} to find you a club`) : ''}
   <div class="actions"><button id="decline">${offers.length ? 'Turn them all down' : 'Continue'}</button></div>`;
   if (kind === 'renewal') {
     hookAgent(decisionScreen);
-    on('shop', () => { const t = shopFree(S, agentWhere); addLogText(t); autosave(); decisionScreen(); focusHeading(); say(t); });
+    on('shop', () => { const t = shopFree(S, agentWhere); addLogText(t); const k = keepUp(S); if (k) addLogText(k); autosave(); decisionScreen(); focusHeading(); say(k ? `${t} ${k}` : t); });
   }
   main.querySelectorAll('[data-sign]').forEach(b => b.addEventListener('click', () => {
     const o = offers[+b.dataset.sign];
