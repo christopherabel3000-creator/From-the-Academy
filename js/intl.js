@@ -171,16 +171,19 @@ export function intlDay(S, d) {
   I.histSeen = hist.length;
   // Senior competitions your nation has just been drawn into, and where it starts.
   const seen = I.compSeen = I.compSeen || {};
+  // (A competition drawn again, as a World Championship drawn before the draw kept to FIFA's rules, is announced again.)
   for (const comp of w.intl.comps) {
-    if (comp.youth || comp.done || seen[comp.id] || !natIn(comp, code)) continue;
-    seen[comp.id] = 1;
+    const key = comp.id + (comp.data && comp.data.drawNo ? `#${comp.data.drawNo}` : '');
+    if (comp.youth || comp.done || seen[key] || !natIn(comp, code)) continue;
+    seen[key] = 1;
     const where = natStart(comp, code);
     if (!where) continue;
-    const t = `${nationName(code)} are in the ${natCompName(comp.key)} ${comp.label}: ${where}.`;
+    const t = key !== comp.id ? `The ${natCompName(comp.key)} ${comp.label} has been drawn again under FIFA's rules. ${nationName(code)}: ${where}.`
+      : `${nationName(code)} are in the ${natCompName(comp.key)} ${comp.label}: ${where}.`;
     out.push(t); S.log.unshift({ d, t });
   }
   const ids = new Set(w.intl.comps.map(c => c.id));
-  for (const k of Object.keys(seen)) if (!ids.has(k)) delete seen[k];
+  for (const k of Object.keys(seen)) if (!ids.has(k.split('#')[0])) delete seen[k];
   return out;
 }
 
