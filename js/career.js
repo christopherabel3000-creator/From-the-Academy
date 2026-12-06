@@ -5,10 +5,10 @@ import { createPlayer, overall, trainWeek, growthSpurt, injure, INTENSITY, BACKG
 import { newMatch, quickResult } from './match.js';
 import { proDecisionDue, startProDecision, applyContract, trialVerdict } from './path.js';
 import { payWeek, openWindow, acceptMove, settleIn } from './transfers.js';
-import { createWorld, stepDay, findMatch, leagueMatch, postponeAround, contWatch, contStatus, cccPlace, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, joinSeason, randomName,
+import { createWorld, stepDay, findMatch, contMatch, leagueMatch, postponeAround, contWatch, contStatus, cccPlace, compName, clubOf, clubName, clubView, strOf, nationalClubs, levelOf, levelList, seasonInfo, joinSeason, randomName,
   parseKey, homeOf, bind, CFG, dayOf } from './game.js';
 import { applyRealNames, parseNames } from './names.js';
-import { initIntl, intlDay, natMatch, awayWithNation, afterIntl, natResults } from './intl.js';
+import { initIntl, intlDay, natMatch, awayWithNation, afterIntl, natResults, staysForClub, natName } from './intl.js';
 import { randomName as rn } from './game.js';
 import { initRecord, ageWeek, ageInjury, recordSenior, recordIntl, honoursWeek, seasonAwards, worldAwardDue, worldAward } from './legacy.js';
 import { initLife, lifeWeek, growthMult, injuryMult, afterFirstTeamMatch, pressAfterMatch, pressAbout } from './life.js';
@@ -367,10 +367,21 @@ function contEntries(S, key) {
   return out;
 }
 
+// The national cups run with the continental competitions (not international club football).
+const DOMESTIC_CUPS = new Set(['usoc', 'cch']);
+
 // Your match on a day: first-team (league, play-offs, cups, continental) if you are picked, otherwise the youth side's.
 function ourMatch(S, d) {
   const p = S.player;
   const sc = seniorClub(S);
+  // A continental match for your club, while your nation has nothing but friendlies left in the window: you go
+  // back to your club for it and stay there.
+  const cont = sc && contMatch(S, sc, d);
+  if (cont && !DOMESTIC_CUPS.has(cont.compKey) && staysForClub(S, d)) {
+    const t = `${natName(S.intl.rep)} have only friendlies left in this window, so you go back to ${clubName(S, sc)} for their ${cont.compName} match.`;
+    S.weekNotes.push(t); addLog(S, t);
+    S.intl.camp = null;
+  }
   // International duty comes first.
   const nm = natMatch(S, d);
   if (nm && !nm.skip) { S.hold = { day: d, kind: 'intl', keys: [] }; return nm; }

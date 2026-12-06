@@ -166,7 +166,7 @@ export function contMatch(S, key, day) {
       const st = comp.stages[comp.stages.length - 1];
       let label = `${compName(comp.key)}, ${st.type === 'ko' ? m.round.name.toLowerCase() : st.name.toLowerCase()}`;
       if (st.type === 'ko' && m.tie && m.tie.legs === 2) label += m.round.leg ? ', second leg' : ', first leg';
-      return { day, kind: 'cont', label, hk: m.h, ak: m.a, neutral: !!m.neutral, ko: m.ko, comp: comp.id, compName: compName(comp.key) };
+      return { day, kind: 'cont', label, hk: m.h, ak: m.a, neutral: !!m.neutral, ko: m.ko, comp: comp.id, compKey: comp.key, compName: compName(comp.key) };
     }
   }
   return null;
@@ -370,6 +370,18 @@ function contDaysOf(comp, key) {
     return R && !R.done && R.ties.some(t => !t.winner && (t.h === key || t.a === key)) ? R.days.slice(R.leg) : [];
   }
   return st.fx.filter(f => f[3] < 0 && (f[1] === key || f[2] === key)).map(f => f[0]);
+}
+
+// A club's international club football days (continental and intercontinental competitions, not the national cups
+// that run with them) from one day to another, as far as the draws have gone, with the competition.
+export function contDaysIn(S, key, from, to) {
+  const out = [];
+  if (!key || !S.world.cont) return out;
+  for (const comp of S.world.cont.comps) {
+    if (comp.done || !comp.entered[key] || comp.key === 'usoc' || comp.key === 'cch') continue;
+    for (const d of contDaysOf(comp, key)) if (d >= from && d <= to) out.push({ day: d, comp, name: compName(comp.key) });
+  }
+  return out.sort((a, b) => a.day - b.day);
 }
 
 // A club's coming match days: its league matches, and its other matches (play-offs, cups, continental) with why.

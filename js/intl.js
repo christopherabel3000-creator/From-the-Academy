@@ -7,6 +7,7 @@ import { natElo, eloOvr, windowsOf, YOUTH, finOf, sideForKey, youthSidesOf, yout
 import { eligibleFor, canSwitch, noteCap } from './shared/dual.js';
 import { NATION } from './shared/data/nations.js';
 import { overall } from './player.js';
+import { contDaysIn, clubName } from './game.js';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const formOf = f => (f && f.length ? f.slice(-5).reduce((t, x) => t + x, 0) / Math.min(5, f.length) : 6.5);
@@ -72,6 +73,22 @@ function natMatchesOn(S, d) {
   return out;
 }
 
+// Does your nation play only friendlies (no competitive senior match) from one day to another?
+function friendliesOnly(S, from, to) {
+  for (let d = from; d <= to; d++) if (natMatchesOn(S, d).some(x => !x.youth && x.key !== 'friendly')) return false;
+  return true;
+}
+// The first-team club you would leave behind (your loan club while on loan).
+const myClub = S => (S.loan ? S.loan.clubId : S.ft ? S.clubId : null);
+const dayText0 = day => { const x = new Date(day * 864e5); return `${x.getUTCDate()} ${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][x.getUTCMonth()]}`; };
+
+// In a window's camp with nothing but friendlies left: a continental match for your club comes first, so you go
+// back to it (and stay there for the rest of the window).
+export function staysForClub(S, d) {
+  const I = S.intl;
+  return !!(I && I.camp && I.camp.picked && I.camp.side === 'senior' && !I.camp.comp && I.camp.until !== null && friendliesOnly(S, d, I.camp.until));
+}
+
 const finalsAlive = (comp, code) => {
   const ko = comp.stages[1];
   if (!ko) return true;
@@ -101,6 +118,14 @@ export function intlDay(S, d) {
     if (p.age < 16) continue;
     const thr = seniorLevel(S) - (code === 'ENG' ? 7 : 6);
     const picked = p.inj === 0 && chance(logistic((natScore(S) - thr) / 1.5));
+    // Only friendlies for your nation, and a continental match for your club in the window: you stay with your club.
+    const club = picked && myClub(S);
+    const clash = club && friendliesOnly(S, d, win.to) && contDaysIn(S, club, d, win.to)[0];
+    if (clash) {
+      const t = `${nationName(code)} play only friendlies in this window, and ${clubName(S, club)} have a ${clash.name} match on ${dayText0(clash.day)}, so you stay with your club.`;
+      out.push(t); S.log.unshift({ d, t });
+      continue;
+    }
     if (picked) {
       I.camp = { side: 'senior', picked: true, until: win.to, why: 'international window' };
       const first = !I.caps && !I.called;
